@@ -121,6 +121,33 @@ def test_all_modules_cards_charts_and_permanent_two_line_explainers(fixture_buil
     assert not re.search(r"\b(?:NaN|undefined|null)\b", visible_text)
 
 
+def test_contextual_badges_and_hero_state_legend(fixture_build):
+    html = fixture_build.output.read_text(encoding="utf-8")
+    soup = BeautifulSoup(html, "html.parser")
+
+    badges = [el.get_text(strip=True) for el in soup.select(".metric-card .badge")]
+    assert "参考" not in badges
+
+    for cid in ("takeaway", "recent_changes", "tail_returns", "liquidity_calendar"):
+        card = soup.select_one(f'[data-card-id="{cid}"]')
+        assert card is not None and card.select_one(".badge").get_text(strip=True) == "摘要"
+    takeaway_badges = soup.select('[data-card-id="takeaway"] .card-badges > *')
+    assert [el.get_text(strip=True) for el in takeaway_badges] == ["摘要"]
+
+    for cid in ("spy_top5", "spy_top10"):
+        assert soup.select_one(f'[data-card-id="{cid}"] .badge').get_text(strip=True) == "样本累积中"
+
+    assert soup.select_one('[data-card-id="WALCL"] .badge').get_text(strip=True) == "背景"
+    untriggered = soup.select('#recovery [data-state="context"] .badge')
+    assert untriggered and all(el.get_text(strip=True) == "未触发" for el in untriggered)
+
+    legend = soup.select_one(".hero .legend-bar")
+    assert legend is not None
+    legend_text = legend.get_text(" ", strip=True)
+    for token in ("标签图例", "正常", "观察", "升高", "压力", "背景", "未触发", "缓存", "过期"):
+        assert token in legend_text
+
+
 def test_xss_escaping_in_cards_health_and_embedded_json(fixture_build):
     payload = '</script><img src=x onerror="alert(1)">'
     mutated = deepcopy(fixture_build.view_model)

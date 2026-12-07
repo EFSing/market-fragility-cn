@@ -141,8 +141,8 @@ def _card(metric: Indicator, health, *, display=None, explanation=None):
     }
 
 
-def _text_card(id, name, display, current, *, state="context"):
-    return {"id": id, "name_zh": name, "state": state, "state_zh": "参考", "source_status": "live",
+def _text_card(id, name, display, current, *, state="context", state_zh="摘要"):
+    return {"id": id, "name_zh": name, "state": state, "state_zh": state_zh, "source_status": "live",
             "color": "gray", "value": None, "unit": "", "display_value": display,
             "observation_date": None, "fetched_at": None, "reason": current,
             "percentile": None, "zscore": None, "details": {},

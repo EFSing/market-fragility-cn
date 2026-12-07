@@ -284,6 +284,42 @@ h3 { font-size: 1.02rem; font-weight: 700; }
   font-size: 0.74rem;
   color: var(--muted);
 }
+.legend-bar {
+  margin-top: 16px;
+  padding: 7px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--muted);
+  min-width: 0;
+  max-width: 100%;
+}
+.legend-title {
+  font-weight: 700;
+  color: var(--text-body);
+  white-space: nowrap;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.legend-bar .badge {
+  font-size: 0.7rem;
+  padding: 1px 7px;
+}
+.legend-note, .legend-sep {
+  color: var(--muted);
+}
 
 /* 主内容区与章节分层 */
 main { padding-bottom: 56px; }
@@ -1101,6 +1137,7 @@ footer strong { color: var(--text-body); }
   .health-pill { padding: 4px 8px; font-size: 0.71rem; }
   .hero { padding: 18px 0 16px; }
   .hero-kpis { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .legend-bar { margin-top: 12px; padding: 7px 10px; gap: 5px 8px; }
   .module { padding: 13px; border-radius: 10px; }
   .grid, .grid-2, .grid-3, .grid-5, .chart-grid, .chain-steps {
     grid-template-columns: minmax(0, 1fr);

@@ -29,7 +29,7 @@ class IndicatorState(StrEnum):
 NORMAL, WATCH, ELEVATED, STRESS, CONTEXT, UNAVAILABLE = IndicatorState
 _STATE_DISPLAY = {
     NORMAL: ("正常", "green"), WATCH: ("观察", "yellow"), ELEVATED: ("升高", "orange"),
-    STRESS: ("压力", "red"), CONTEXT: ("参考", "gray"), UNAVAILABLE: ("不可用", "gray"),
+    STRESS: ("压力", "red"), CONTEXT: ("背景", "gray"), UNAVAILABLE: ("不可用", "gray"),
 }
 ACTIVE_STATES = (NORMAL, WATCH, ELEVATED, STRESS)
 

@@ -46,10 +46,24 @@ def test_fixture_build_exposes_twenty_modules_and_complete_json_contract(tmp_pat
     for module in model["modules"]:
         assert module["cards"]
         for card in module["cards"]:
+            assert card["state_zh"] != "参考"
             assert 20 <= len(card["explanation"]["what"]) <= 42
             assert card["explanation"]["current"].strip()
         for chart in module["chart_ids"]:
             assert chart in model["charts"]
+    cards_by_id = {card["id"]: card for module in model["modules"] for card in module["cards"]}
+    for summary_id in ("takeaway", "recent_changes", "tail_returns", "liquidity_calendar"):
+        assert cards_by_id[summary_id]["state_zh"] == "摘要"
+    assert cards_by_id["spy_top5"]["state_zh"] == "样本累积中"
+    assert cards_by_id["spy_top10"]["state_zh"] == "样本累积中"
+    assert cards_by_id["WALCL"]["state_zh"] == "背景"
+    assert cards_by_id["GLD"]["state_zh"] == "背景"
+    for rec_id in ("recovery", "vix_inversion", "BTC_funding", "ETH_funding", "ndx_cover", "sector_correlation"):
+        card = cards_by_id[rec_id]
+        if card["state"] == "context":
+            assert card["state_zh"] == "未触发"
+        elif card["state"] == "watch":
+            assert card["state_zh"] == "观察"
     assert len(model["health"]["rows"]) >= 120
     assert _module(model, "lpi")["data"]["common_as_of_week"]
     assert _module(model, "spy-concentration")["data"]["sample_count"] == 47

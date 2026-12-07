@@ -42,3 +42,4 @@ def test_moving_statistics_and_volatility_units():
 def test_breadth_caps_and_display(states, expected):
     assert section_badge_state(states) == expected
     assert STRESS.label_zh == "压力" and STRESS.color == "red"
+    assert CONTEXT.label_zh == "背景" and CONTEXT.color == "gray"

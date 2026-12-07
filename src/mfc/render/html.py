@@ -8,7 +8,7 @@ from .assets import CSS, JS, PLOTLY_CDN_URL
 
 _STATE_ZH = {
     "normal": "正常", "watch": "观察", "elevated": "升高", "stress": "压力",
-    "context": "参考", "unavailable": "不可用",
+    "context": "背景", "unavailable": "不可用",
     "quiet": "平静", "partial": "部分触发", "confirmed": "确认",
 }
 _STATE_TONE = {
@@ -243,7 +243,7 @@ def _render_card(
     is_stale = stale_override or source_status == "stale"
     color = "gray" if is_stale or source_status == "cached" else _tone(card.get("color"))
     state = str(card.get("state") or "context")
-    state_zh = "过期" if is_stale else str(card.get("state_zh") or _STATE_ZH.get(state, "参考"))
+    state_zh = "过期" if is_stale else str(card.get("state_zh") or _STATE_ZH.get(state, "背景"))
     display_val = display_override if display_override is not None else str(card.get("display_value") or "—")
 
     tags_html = []
@@ -344,7 +344,6 @@ def _render_key_takeaway(module: Mapping) -> str:
             _render_card(
                 card, wide=True, extra_class="takeaway-card",
                 display_override=text, summary_style=True,
-                extra_tags=(("综合研判", "is-accent"),),
             )
         )
     return _module_shell(module["id"], module["title_zh"], "".join(body_parts),
@@ -1091,6 +1090,27 @@ def _hero_kpis(modules: list[Mapping]) -> str:
     return f'<div class="hero-kpis" aria-label="核心指标速览">{cards_html}</div>'
 
 
+def _render_state_legend() -> str:
+    return (
+        '<div class="wrap">'
+        '<div class="legend-bar" role="note" aria-label="状态标签图例">'
+        '<span class="legend-title">标签图例</span>'
+        '<span class="legend-item"><span class="badge tone-green">正常</span></span>'
+        '<span class="legend-item"><span class="badge tone-yellow">观察</span></span>'
+        '<span class="legend-item"><span class="badge tone-orange">升高</span></span>'
+        '<span class="legend-item"><span class="badge tone-red">压力</span></span>'
+        '<span class="legend-item"><span class="badge tone-gray">背景</span>'
+        '<span class="legend-note">（仅展示背景不打分）</span></span>'
+        '<span class="legend-item"><span class="badge tone-gray">未触发</span></span>'
+        '<span class="legend-item"><span class="badge tone-gray">缓存</span>'
+        '<span class="legend-sep">/</span>'
+        '<span class="badge tone-orange">过期</span>'
+        '<span class="legend-note">（非实时最新）</span></span>'
+        "</div>"
+        "</div>"
+    )
+
+
 def render_dashboard_html(view_model: Mapping) -> str:
     """把同一 JSON 模型嵌入浅色中文研报 HTML，供前端通过 mfc-view-model 读取。"""
     title_raw = str(view_model.get("title_zh") or "美股与美元流动性脆弱性看板")
@@ -1206,6 +1226,7 @@ def render_dashboard_html(view_model: Mapping) -> str:
         "</div>"
         f"{_hero_kpis(modules)}"
         "</div>"
+        f"{_render_state_legend()}"
         "</section>\n"
         f'<main id="dashboard" class="wrap">{"".join(section_blocks)}</main>\n'
         "<footer>"

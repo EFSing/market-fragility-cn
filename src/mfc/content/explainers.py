@@ -82,9 +82,21 @@ STAGE_EXPLAINERS = (
 )
 
 
+_UNTRIGGERED_RECOVERY_IDS = frozenset({
+    "vix_inversion", "BTC_funding", "ETH_funding", "ndx_cover", "sector_correlation",
+})
+
+
 def state_label(metric: Indicator) -> str:
     if metric.source_status in {SourceStatus.CACHED, SourceStatus.STALE}:
         return metric.source_status.label_zh
+    if metric.state == CONTEXT:
+        if metric.id in _UNTRIGGERED_RECOVERY_IDS or (
+            metric.id == "recovery" and not metric.details.get("confirmed")
+        ):
+            return "未触发"
+        if metric.id in {"spy_top5", "spy_top10"} and metric.details.get("insufficient_60_days"):
+            return "样本累积中"
     return metric.state.label_zh
 
 

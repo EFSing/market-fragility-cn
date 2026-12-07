@@ -3,10 +3,10 @@ from datetime import timedelta
 
 import pytest
 
-from mfc.content.explainers import WHAT_TO_WATCH, explain_metric, explain_stage, key_takeaway, takeaway_context
+from mfc.content.explainers import WHAT_TO_WATCH, explain_metric, explain_stage, key_takeaway, state_label, takeaway_context
 from mfc.metrics import MetricsInputs, evaluate_dashboard
 from mfc.metrics._inputs import indicator
-from mfc.metrics.stats import ELEVATED, NORMAL, STRESS, UNAVAILABLE, WATCH
+from mfc.metrics.stats import CONTEXT, ELEVATED, NORMAL, STRESS, UNAVAILABLE, WATCH
 from mfc.models import SeriesPoint, SourceStatus
 
 
@@ -60,3 +60,19 @@ def test_fragility_summary_explains_the_stage_count_without_state_index(stamp, s
 def test_core_what_explanations_are_short_and_user_facing():
     assert all(20 <= len(sentence) <= 42 for sentence in WHAT_TO_WATCH.values())
     assert "准备金利率" in WHAT_TO_WATCH["funding_price"]
+
+
+def test_contextual_state_labels(stamp):
+    pt = SeriesPoint(stamp.date(), 1.0, stamp)
+    for cid in ("vix_inversion", "BTC_funding", "ETH_funding", "ndx_cover", "sector_correlation"):
+        assert state_label(indicator(cid, stamp.date(), pt, state=CONTEXT)) == "未触发"
+        assert state_label(indicator(cid, stamp.date(), pt, state=WATCH)) == "观察"
+    assert state_label(indicator("recovery", stamp.date(), pt, state=CONTEXT, details={"confirmed": 0})) == "未触发"
+    assert state_label(indicator("recovery", stamp.date(), pt, state=WATCH, details={"confirmed": 1})) == "观察"
+    for cid in ("spy_top5", "spy_top10"):
+        assert state_label(indicator(cid, stamp.date(), pt, state=CONTEXT, details={"insufficient_60_days": True})) == "样本累积中"
+        assert state_label(indicator(cid, stamp.date(), pt, state=NORMAL, details={"insufficient_60_days": False})) == "正常"
+    for cid in ("WALCL", "SOFRVOL", "GLD", "SPY_GEX"):
+        assert state_label(indicator(cid, stamp.date(), pt, state=CONTEXT)) == "背景"
+    assert state_label(replace(indicator("vix_inversion", stamp.date(), pt, state=CONTEXT), source_status=SourceStatus.CACHED)) == "缓存"
+    assert state_label(replace(indicator("spy_top5", stamp.date(), pt, state=CONTEXT, details={"insufficient_60_days": True}), source_status=SourceStatus.STALE)) == "过期"
