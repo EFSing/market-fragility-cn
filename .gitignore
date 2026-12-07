@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+build/
+dist/
+*.egg-info/
+*.tmp
+data/*.json
+data/fred-cache/*.csv
+data/fred-cache/TREASURY_AUCTIONS.json
