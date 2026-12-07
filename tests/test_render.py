@@ -217,7 +217,8 @@ def test_bilingual_labels_and_chart_inspector_markup(fixture_build):
 
     for mod in model["modules"]:
         assert mod.get("title_en"), mod["id"]
-        mod_en = soup.select_one(f'section.module#{mod["id"]} .module-en')
+        panel_id = "liquidity-calendar-panel" if mod["id"] == "liquidity-calendar" else mod["id"]
+        mod_en = soup.select_one(f"section.module#{panel_id} .module-en")
         assert mod_en is not None and mod_en.get_text(strip=True) == mod["title_en"]
 
     # 107 张卡片均含 name_en 与精致英文副标，底部 2 行白话保持纯中文流畅表达
@@ -300,3 +301,69 @@ def test_mobile_chart_height_lock_and_no_drag_zoom(fixture_build):
     toolbar_hint = soup.select_one("#funding-pressure .toolbar-hint").get_text(strip=True)
     assert "拖拽缩放" not in toolbar_hint
     assert "三张图表自动同步对齐" in toolbar_hint
+
+
+def test_unique_ids_td_val_wrapper_and_concise_english_names(fixture_build):
+    html = fixture_build.output.read_text(encoding="utf-8")
+    soup = BeautifulSoup(html, "html.parser")
+
+    # 全页 DOM 零重复 id，且 liquidity-calendar 章节与面板 ID 分离
+    all_ids = [el["id"] for el in soup.find_all(id=True)]
+    assert len(all_ids) == len(set(all_ids)), [x for x in all_ids if all_ids.count(x) > 1]
+    assert soup.select_one("section.zone#liquidity-calendar") is not None
+    assert soup.select_one("section.module#liquidity-calendar-panel") is not None
+
+    # 全站所有数据表非空单元格统一包在单一 .td-val 容器内
+    data_tds = [td for td in soup.select(".table td") if "empty-row" not in (td.get("class") or [])]
+    assert len(data_tds) > 0
+    for td in data_tds:
+        elem_children = [ch for ch in td.children if getattr(ch, "name", None)]
+        assert len(elem_children) == 1, str(td)
+        assert elem_children[0].name == "div" and "td-val" in (elem_children[0].get("class") or []), str(td)
+
+    # 精炼英文简称覆盖 <=54 字符但仍冗长的系列（TASACBW027SBOG / ANFCI / THREEFYTP10）
+    tasa_en = soup.select_one('[data-card-id="TASACBW027SBOG"] .card-en')
+    assert tasa_en is not None
+    assert "Commercial Bank Treasury & Agency Holdings" in tasa_en.get_text(" ", strip=True)
+    assert tasa_en.get("title") == "Treasury and Agency Securities, All Commercial Banks"
+
+    anfci_en = soup.select_one('[data-card-id="ANFCI"] .card-en')
+    assert anfci_en is not None
+    assert "Chicago Fed Adjusted NFCI" in anfci_en.get_text(" ", strip=True)
+    assert anfci_en.get("title") == "Chicago Fed Adjusted National Financial Conditions Index"
+
+    tp10_en = soup.select_one('[data-card-id="THREEFYTP10"] .card-en')
+    assert tp10_en is not None
+    assert "10Y Zero-Coupon Term Premium" in tp10_en.get_text(" ", strip=True)
+
+    # recent-changes 表复用精炼英文简称，不泄露原始超长 FRED 句子
+    mutated = deepcopy(fixture_build.view_model)
+    rc_mod = next(m for m in mutated["modules"] if m["id"] == "recent-changes")
+    rc_mod["data"]["recent"]["transitions"] = [
+        {
+            "id": "DFII10",
+            "name_zh": "10Y TIPS 实际利率",
+            "name_en": "Market Yield on U.S. Treasury Securities at 10-Year Constant Maturity, Quoted on an Investment Basis, Inflation-Indexed",
+            "from_state": "normal",
+            "to_state": "watch",
+            "previous_observation_date": "2026-11-30",
+            "observation_date": "2026-12-07",
+            "reason": "test",
+        },
+        {
+            "id": "RPONTSYD",
+            "name_zh": "联储隔夜回购操作（SRF）",
+            "name_en": "Overnight Repurchase Agreements: Treasury Securities Purchased by the Federal Reserve in the Temporary Open Market Operations",
+            "from_state": "normal",
+            "to_state": "elevated",
+            "previous_observation_date": "2026-11-30",
+            "observation_date": "2026-12-07",
+            "reason": "test",
+        },
+    ]
+    rc_soup = BeautifulSoup(render_dashboard_html(mutated), "html.parser")
+    idents = [el.get_text(" ", strip=True) for el in rc_soup.select("#recent-changes .table .identity")]
+    assert idents == ["10Y TIPS Real Yield · DFII10", "Fed Overnight Repo (SRF / TOMO) · RPONTSYD"]
+    assert all("Quoted on an Investment Basis" not in t and "Temporary Open Market Operations" not in t for t in idents)
+    titles = [el.get("title") for el in rc_soup.select("#recent-changes .table .identity")]
+    assert "Inflation-Indexed" in (titles[0] or "") and "Temporary Open Market Operations" in (titles[1] or "")

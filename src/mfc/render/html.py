@@ -77,7 +77,21 @@ _DISPLAY_EN_OVERRIDES = {
     "DFII10": "10Y TIPS Real Yield",
     "THREEFYTP10": "10Y Zero-Coupon Term Premium",
     "TASACBW027SBOG": "Commercial Bank Treasury & Agency Holdings",
+    "ANFCI": "Chicago Fed Adjusted NFCI",
 }
+
+
+def _short_en(item_id: str, full_en: str) -> tuple[str, str]:
+    cleaned = str(full_en or "").strip()
+    override = _DISPLAY_EN_OVERRIDES.get(str(item_id or ""))
+    if override:
+        return override, cleaned
+    return cleaned, cleaned
+
+
+def _td(label: str, inner_html: str, *, cls: str = "") -> str:
+    cls_attr = f' class="{_e(cls)}"' if cls else ""
+    return f'<td data-label="{_e(label)}"{cls_attr}><div class="td-val">{inner_html}</div></td>'
 
 
 def _e(value: Any) -> str:
@@ -272,10 +286,8 @@ def _card_en_html(card: Mapping) -> str:
     if not full_en and not code_ref:
         return ""
     cid = str(card.get("id") or "")
-    display_en = full_en
-    if cid in _DISPLAY_EN_OVERRIDES and (len(full_en) > 54 or full_en.startswith("ICE BofA ")):
-        display_en = _DISPLAY_EN_OVERRIDES[cid]
-    title_attr = f' title="{_e(full_en)}"' if full_en and display_en != full_en else ""
+    display_en, raw_en = _short_en(cid, full_en)
+    title_attr = f' title="{_e(raw_en)}"' if raw_en and display_en != raw_en else ""
     show_code = bool(code_ref) and code_ref.lower() not in display_en.lower()
     if display_en and show_code:
         inner = f'{_e(display_en)}<span class="card-code"> · {_e(code_ref)}</span>'
@@ -531,11 +543,13 @@ def _render_charts_grid(chart_ids: list[str] | tuple[str, ...], charts: Mapping,
 
 def _module_shell(
     mod_id: str, title: str, body: str, *, title_en: str = "", subtitle: str = "", extra_attrs: str = "",
+    module_id: str | None = None,
 ) -> str:
     en_html = f'<span class="module-en">{_e(title_en)}</span>' if title_en else ""
     sub_html = f'<p class="module-subtitle">{_e(subtitle)}</p>' if subtitle else ""
+    data_mid = module_id or mod_id
     return (
-        f'<section class="module" id="{_e(mod_id)}"{extra_attrs}>'
+        f'<section class="module" id="{_e(mod_id)}" data-module-id="{_e(data_mid)}"{extra_attrs}>'
         f'<div class="module-head"><div class="module-head-main">'
         f'<div class="module-title-row"><h3>{_e(title)}</h3>{en_html}</div>'
         f"{sub_html}</div></div>"
@@ -634,8 +648,10 @@ def _render_fragility_chain(module: Mapping) -> str:
                 for k, v in changes.items() if isinstance(v, Mapping)
             )
             rows.append(
-                f'<tr><td data-label="记录日期">{_e(ev.get("date", "—"))}</td>'
-                f'<td data-label="变更内容">{_e(desc or "无变更记录")}</td></tr>'
+                "<tr>"
+                + _td("记录日期", _e(ev.get("date", "—")))
+                + _td("变更内容", _e(desc or "无变更记录"))
+                + "</tr>"
             )
         log_body = (
             '<div class="table-wrap"><table class="table"><thead><tr><th>记录日期</th><th>阶段与等级迁移</th></tr></thead>'
@@ -701,15 +717,21 @@ def _render_recent_changes(module: Mapping) -> str:
             curr_d = tr.get("observation_date") or "—"
             tr_en = str(tr.get("name_en") or "").strip()
             tr_id = str(tr.get("id") or "")
-            ident = f"{tr_en} · {tr_id}" if tr_en and tr_id and tr_id.lower() not in tr_en.lower() else (tr_en or tr_id)
+            display_en, full_en = _short_en(tr_id, tr_en)
+            ident = (
+                f"{display_en} · {tr_id}"
+                if display_en and tr_id and tr_id.lower() not in display_en.lower()
+                else (display_en or tr_id)
+            )
+            title_attr = f' title="{_e(full_en)}"' if full_en and display_en != full_en else ""
             rows.append(
                 "<tr>"
-                f'<td data-label="指标">{_e(tr.get("name_zh", tr_id))}<span class="identity">{_e(ident)}</span></td>'
-                f'<td data-label="7 天前">{_badge(_STATE_ZH.get(frm, frm), _STATE_TONE.get(frm, "gray"))}</td>'
-                f'<td data-label="当前">{_badge(_STATE_ZH.get(to, to), _STATE_TONE.get(to, "gray"))}</td>'
-                f'<td data-label="观测日变化">{_e(prev_d)} → {_e(curr_d)}</td>'
-                f'<td data-label="依据">{_e(tr.get("reason", "—"))}</td>'
-                "</tr>"
+                + _td("指标", f'<span class="td-title">{_e(tr.get("name_zh", tr_id))}</span><span class="identity"{title_attr}>{_e(ident)}</span>')
+                + _td("7 天前", _badge(_STATE_ZH.get(frm, frm), _STATE_TONE.get(frm, "gray")))
+                + _td("当前", _badge(_STATE_ZH.get(to, to), _STATE_TONE.get(to, "gray")))
+                + _td("观测日变化", f"{_e(prev_d)} → {_e(curr_d)}")
+                + _td("依据", _e(tr.get("reason", "—")))
+                + "</tr>"
             )
         parts.append(
             '<div class="table-wrap"><table class="table">'
@@ -774,13 +796,13 @@ def _render_tail_returns(module: Mapping) -> str:
             dd10 = _pct(row.get("drawdown_over_10_percent_frequency"))
             rows.append(
                 "<tr>"
-                f'<td data-label="LPI 分档"><strong>{_e(row.get("band_zh", "—"))}</strong></td>'
-                f'<td data-label="持有窗口" class="num">{int(row.get("horizon_weeks", 0))} 周</td>'
-                f'<td data-label="历史样本数" class="num">{int(row.get("sample_count", 0))}</td>'
-                f'<td data-label="标普中位收益" class="num">{_e(med)}</td>'
-                f'<td data-label="回撤超 5% 频率" class="num">{_e(dd5)}</td>'
-                f'<td data-label="回撤超 10% 频率" class="num">{_e(dd10)}</td>'
-                "</tr>"
+                + _td("LPI 分档", f'<strong>{_e(row.get("band_zh", "—"))}</strong>')
+                + _td("持有窗口", f'{int(row.get("horizon_weeks", 0))} 周', cls="num")
+                + _td("历史样本数", str(int(row.get("sample_count", 0))), cls="num")
+                + _td("标普中位收益", _e(med), cls="num")
+                + _td("回撤超 5% 频率", _e(dd5), cls="num")
+                + _td("回撤超 10% 频率", _e(dd10), cls="num")
+                + "</tr>"
             )
         tbl = (
             '<div class="table-wrap"><table class="table">'
@@ -1155,13 +1177,13 @@ def _render_liquidity_calendar(module: Mapping, charts: Mapping) -> str:
         amt = _fmt_amount_usd(ev.get("amount_usd"))
         rows.append(
             f'<tr data-event="{_e(st)}">'
-            f'<td data-label="事件日期"><strong>{_e(ev.get("event_date", "—"))}</strong></td>'
-            f'<td data-label="事件名称">{_e(ev.get("name_zh", "—"))}</td>'
-            f'<td data-label="状态">{_badge(st_zh, st_tone)}</td>'
-            f'<td data-label="权重">{weight_html}</td>'
-            f'<td data-label="发行规模" class="num">{_e(amt)}</td>'
-            f'<td data-label="来源与依据">{_e(ev.get("reason", "—"))}</td>'
-            "</tr>"
+            + _td("事件日期", f'<strong>{_e(ev.get("event_date", "—"))}</strong>')
+            + _td("事件名称", _e(ev.get("name_zh", "—")))
+            + _td("状态", _badge(st_zh, st_tone))
+            + _td("权重", weight_html)
+            + _td("发行规模", _e(amt), cls="num")
+            + _td("来源与依据", _e(ev.get("reason", "—")))
+            + "</tr>"
         )
     empty_hidden = " hidden" if rows else ""
     parts.append(
@@ -1172,9 +1194,10 @@ def _render_liquidity_calendar(module: Mapping, charts: Mapping) -> str:
         f'<tr id="calendar-empty-row"{empty_hidden}><td colspan="6" class="empty-row">当前筛选条件下暂无流动性事件</td></tr>'
         "</tbody></table></div>"
     )
-    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+    return _module_shell("liquidity-calendar-panel", module["title_zh"], "".join(parts),
                          title_en=str(module.get("title_en") or ""),
-                         subtitle="提前识别未来 120 天内财政发债结算、缴税、FOMC 决议与月末/季末的资金抽水密集周")
+                         subtitle="提前识别未来 120 天内财政发债结算、缴税、FOMC 决议与月末/季末的资金抽水密集周",
+                         module_id=str(module["id"]))
 
 
 def _render_generic_module(module: Mapping, charts: Mapping) -> str:
@@ -1273,13 +1296,12 @@ def _render_health_section(health: Mapping) -> str:
         issue_txt = row.get("issue_zh") or ("正常" if status == "live" else "—")
         rows_html.append(
             f'<tr data-health-status="{_e(status)}">'
-            f'<td data-label="数据来源"><strong>{_e(row.get("name_zh", row.get("id", "")))}</strong>'
-            f'<span class="identity">{_e(row.get("id", ""))}</span></td>'
-            f'<td data-label="状态">{_badge(status_zh, color)}</td>'
-            f'<td data-label="最新观测日">{_e(row.get("observation_date") or "—")}</td>'
-            f'<td data-label="延迟天数" class="num">{_e(delay_txt)}</td>'
-            f'<td data-label="状态说明">{_e(issue_txt)}</td>'
-            "</tr>"
+            + _td("数据来源", f'<strong>{_e(row.get("name_zh", row.get("id", "")))}</strong><span class="identity">{_e(row.get("id", ""))}</span>')
+            + _td("状态", _badge(status_zh, color))
+            + _td("最新观测日", _e(row.get("observation_date") or "—"))
+            + _td("延迟天数", _e(delay_txt), cls="num")
+            + _td("状态说明", _e(issue_txt))
+            + "</tr>"
         )
     empty_hidden = " hidden" if rows_html else ""
     table_html = (

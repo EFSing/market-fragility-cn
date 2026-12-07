@@ -54,6 +54,30 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
 
     await assertNoHorizontalOverflow(page, '桌面端 1440x900');
 
+    // 全页 DOM 零重复 [id] 校验
+    const dupIdsDesktop = await page.evaluate(() => {
+      const counts = new Map();
+      for (const el of document.querySelectorAll('[id]')) {
+        counts.set(el.id, (counts.get(el.id) || 0) + 1);
+      }
+      return Array.from(counts.entries()).filter(([, n]) => n > 1);
+    });
+    assert.deepEqual(dupIdsDesktop, [], `存在重复 HTML id: ${JSON.stringify(dupIdsDesktop)}`);
+
+    // 1440px 桌面端（含 5 列网格）所有卡片标题宽度 >= 135px 且 .summary-band .micro-tag 不越界
+    const desktopLayoutAudit = await page.evaluate(() => {
+      const narrowHeadings = Array.from(document.querySelectorAll('.metric-card'))
+        .map((c) => ({ id: c.dataset.cardId, w: Math.round(c.querySelector('.card-heading h4')?.getBoundingClientRect().width || 0) }))
+        .filter((item) => item.w < 135);
+      const band = document.querySelector('#recovery .summary-band');
+      const tag = band?.querySelector('.micro-tag');
+      const bandRight = band ? band.getBoundingClientRect().right : 0;
+      const tagRight = tag ? tag.getBoundingClientRect().right : 0;
+      return { narrowHeadings, bandRight, tagRight };
+    });
+    assert.deepEqual(desktopLayoutAudit.narrowHeadings, [], `桌面端卡片标题被挤压 (<135px): ${JSON.stringify(desktopLayoutAudit.narrowHeadings)}`);
+    assert.ok(desktopLayoutAudit.tagRight <= desktopLayoutAudit.bandRight + 0.5, `桌面端 .summary-band .micro-tag 溢出右边界: ${JSON.stringify(desktopLayoutAudit)}`);
+
     // 全部 107 张卡片可见、含常驻 2 行白话及专业英文术语副标
     const cardAudit = await page.evaluate(() => {
       const cards = Array.from(document.querySelectorAll('.metric-card'));
@@ -639,6 +663,117 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.ok(portraitAgain.fsiW >= 300 && portraitAgain.fsiW <= 360, `切回竖屏后 FSI 宽度未收敛: ${JSON.stringify(portraitAgain)}`);
     assert.equal(portraitAgain.fsiH, 270, `切回竖屏后 FSI 高度异常变化: ${JSON.stringify(portraitAgain)}`);
     await assertNoHorizontalOverflow(mobile.page, '移动端横竖屏切换回 390x844');
+
+    // 移动端 390x844 与 360x800 布局几何审计（展开所有 details 后巡检表格/胶囊/卡片标题/顶栏/热力图/summary-band）
+    const runMobileGeometryAudit = async (targetPage, label) => {
+      await assertNoHorizontalOverflow(targetPage, label);
+      const audit = await targetPage.evaluate(() => {
+        for (const d of document.querySelectorAll('details')) d.open = true;
+
+        const header = document.querySelector('.site-header');
+        const headerHeight = header ? Math.ceil(header.getBoundingClientRect().height) : 0;
+        const zone = document.querySelector('section.zone');
+        const scrollMarginTop = zone ? parseFloat(getComputedStyle(zone).scrollMarginTop || '0') : 0;
+
+        const band = document.querySelector('#recovery .summary-band');
+        const bandTag = band?.querySelector('.micro-tag');
+        const bandRect = band ? band.getBoundingClientRect() : null;
+        const bandTagRect = bandTag ? bandTag.getBoundingClientRect() : null;
+        const bandOverflow = Boolean(bandRect && bandTagRect && bandTagRect.right > bandRect.right + 0.5);
+
+        const narrowHeadings = Array.from(document.querySelectorAll('.metric-card'))
+          .map((c) => ({
+            id: c.dataset.cardId,
+            w: Math.round(c.querySelector('.card-heading h4')?.getBoundingClientRect().width || 0),
+          }))
+          .filter((item) => item.w < 135);
+
+        let droppedToLabelCol = 0;
+        const widePills = [];
+        const tables = ['#recent-changes .table', '#calendar-events', '#health-table', '#tail-returns .table', '#fragility-chain .table'];
+        for (const sel of tables) {
+          for (const td of document.querySelectorAll(`${sel} td:not(.empty-row)`)) {
+            if (td.closest('tr')?.hidden) continue;
+            const tdRect = td.getBoundingClientRect();
+            if (tdRect.width === 0) continue;
+            for (const ch of td.children) {
+              const r = ch.getBoundingClientRect();
+              if (r.left < tdRect.left + 70) {
+                droppedToLabelCol += 1;
+              }
+            }
+            for (const pill of td.querySelectorAll('.badge, .micro-tag')) {
+              const pr = pill.getBoundingClientRect();
+              if (pr.width > 140) {
+                widePills.push({ table: sel, text: pill.textContent?.trim(), w: Math.round(pr.width) });
+              }
+            }
+          }
+        }
+
+        const cftcHeat = document.getElementById('cftc-heat');
+        const cftcYTitle = cftcHeat?.layout?.yaxis?.title?.text ?? null;
+
+        return {
+          headerHeight,
+          scrollMarginTop,
+          bandOverflow,
+          bandRight: bandRect ? Math.round(bandRect.right) : 0,
+          bandTagRight: bandTagRect ? Math.round(bandTagRect.right) : 0,
+          narrowHeadings,
+          droppedToLabelCol,
+          widePills,
+          cftcYTitle,
+        };
+      });
+
+      assert.ok(
+        audit.headerHeight < audit.scrollMarginTop,
+        `${label} 顶栏高度 (${audit.headerHeight}) 未小于 scrollMarginTop (${audit.scrollMarginTop})`
+      );
+      assert.equal(
+        audit.bandOverflow,
+        false,
+        `${label} .summary-band .micro-tag 溢出右边界: tagRight=${audit.bandTagRight} > bandRight=${audit.bandRight}`
+      );
+      assert.deepEqual(
+        audit.narrowHeadings,
+        [],
+        `${label} 存在卡片标题宽度 < 135px: ${JSON.stringify(audit.narrowHeadings)}`
+      );
+      assert.equal(
+        audit.droppedToLabelCol,
+        0,
+        `${label} 表格存在掉入左侧标签列的子节点: ${audit.droppedToLabelCol}`
+      );
+      assert.deepEqual(
+        audit.widePills,
+        [],
+        `${label} 表格内状态胶囊被拉伸 (>140px): ${JSON.stringify(audit.widePills)}`
+      );
+      assert.equal(audit.cftcYTitle, '', `${label} CFTC 热力图窄屏未隐藏冗余 Y 轴标题: ${audit.cftcYTitle}`);
+    };
+
+    await runMobileGeometryAudit(mobile.page, '移动端 390x844');
+
+    // 切换至 360x800 极窄屏并等待 ResizeObserver 重排后审计
+    await mobile.page.setViewportSize({ width: 360, height: 800 });
+    await mobile.page.waitForTimeout(300);
+    await runMobileGeometryAudit(mobile.page, '移动端 360x800');
+
+    // 768x1024 平板端零溢出与卡片标题宽度审计
+    await mobile.page.setViewportSize({ width: 768, height: 1024 });
+    await mobile.page.waitForTimeout(300);
+    await assertNoHorizontalOverflow(mobile.page, '平板端 768x1024');
+    const tabletNarrowHeadings = await mobile.page.evaluate(() =>
+      Array.from(document.querySelectorAll('.metric-card'))
+        .map((c) => ({ id: c.dataset.cardId, w: Math.round(c.querySelector('.card-heading h4')?.getBoundingClientRect().width || 0) }))
+        .filter((item) => item.w < 135)
+    );
+    assert.deepEqual(tabletNarrowHeadings, [], `平板端 768x1024 卡片标题宽度 < 135px: ${JSON.stringify(tabletNarrowHeadings)}`);
+
+    await mobile.page.setViewportSize({ width: 390, height: 844 });
+    await mobile.page.waitForTimeout(250);
 
     assert.deepEqual(mobile.pageErrors, [], `移动端交互后存在 pageerror: ${mobile.pageErrors.join('; ')}`);
     await mobile.context.close();

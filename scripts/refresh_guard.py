@@ -82,7 +82,7 @@ class DashboardParser(HTMLParser):
                     raise GuardError("mfc-view-model 必须是内嵌 JSON 脚本")
         # 导航章节可以用与模块同名的外层区块，计数只针对真实模块。
         is_module = tag == "section" and "zone" not in (attrs.get("class") or "").split()
-        if is_module and (id_ := attrs.get("id")) in MODULE_IDS:
+        if is_module and (id_ := (attrs.get("data-module-id") or attrs.get("id"))) in MODULE_IDS:
             if id_ in self.section_ids:
                 raise GuardError(f"HTML 重复渲染模块 {id_}")
             self.section_ids.add(id_)

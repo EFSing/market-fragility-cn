@@ -501,14 +501,15 @@ main { padding-bottom: 56px; }
 }
 .card-heading {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 8px;
+  gap: 6px 10px;
   min-width: 0;
 }
 .card-title-group {
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 155px;
 }
 .card-heading h4 {
   font-size: 0.9rem;
@@ -524,7 +525,8 @@ main { padding-bottom: 56px; }
   font-weight: 500;
   color: #64748b;
   line-height: 1.35;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 .card-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -536,9 +538,10 @@ main { padding-bottom: 56px; }
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  flex-shrink: 0;
+  flex: 0 1 auto;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: flex-start;
+  max-width: 100%;
 }
 
 .badge {
@@ -566,6 +569,7 @@ main { padding-bottom: 56px; }
   color: var(--text-body);
   border: 1px solid var(--border);
   white-space: nowrap;
+  max-width: 100%;
 }
 .micro-tag.is-accent {
   background: var(--accent-soft);
@@ -1194,6 +1198,12 @@ main { padding-bottom: 56px; }
   border: 1px solid var(--border);
   margin-bottom: 14px;
 }
+.summary-band .micro-tag {
+  white-space: normal;
+  line-height: 1.45;
+  padding: 3px 8px;
+  overflow-wrap: break-word;
+}
 .summary-count {
   font-size: 1.05rem;
   font-weight: 800;
@@ -1274,6 +1284,9 @@ main { padding-bottom: 56px; }
   color: var(--text-body);
   overflow-wrap: anywhere;
 }
+.table td .td-val { display: block; min-width: 0; }
+.table td.num .td-val { text-align: right; }
+.table .td-title { font-weight: 650; color: var(--text); }
 .table tbody tr:last-child td { border-bottom: 0; }
 .table tbody tr:hover { background: #f8fafc; }
 .table .num { text-align: right; white-space: nowrap; }
@@ -1341,10 +1354,30 @@ footer strong { color: var(--text-body); }
 
 @media (max-width: 600px) {
   :root { --section-gap: 28px; }
+  [id] { scroll-margin-top: 96px; }
   .wrap { width: calc(100% - 20px); }
-  .brand { font-size: 0.84rem; gap: 7px; }
-  .nav a { padding: 4px 7px; font-size: 0.74rem; }
+  .site-header .wrap {
+    min-height: 0;
+    padding-block: 6px;
+    gap: 5px 8px;
+  }
+  .brand { font-size: 0.84rem; gap: 7px; min-width: 0; }
+  .nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .nav::-webkit-scrollbar { display: none; }
+  .nav a { padding: 4px 7px; font-size: 0.74rem; flex-shrink: 0; }
   .health-pill { padding: 4px 8px; font-size: 0.71rem; }
+  .micro-tag {
+    white-space: normal;
+    line-height: 1.45;
+    padding: 3px 8px;
+    overflow-wrap: break-word;
+  }
   .hero { padding: 18px 0 16px; }
   .hero-kpis { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .legend-bar { margin-top: 12px; padding: 7px 10px; gap: 5px 8px; }
@@ -1358,10 +1391,13 @@ footer strong { color: var(--text-body); }
   .chart-inspector {
     flex-direction: column;
     align-items: stretch;
-    gap: 6px;
+    gap: 5px;
     margin: 4px 2px 6px;
-    padding: 6px 8px;
+    padding: 5px 8px;
+    font-size: 0.72rem;
+    line-height: 1.35;
   }
+  .inspector-items { gap: 2px 8px; }
   .inspector-controls { justify-content: flex-end; }
   .zone-en { font-size: 0.78rem; }
   .module-en { font-size: 0.74rem; }
@@ -1380,22 +1416,60 @@ footer strong { color: var(--text-body); }
   }
   .table tr {
     border-bottom: 1px solid var(--border);
-    padding: 8px 6px;
+    padding: 10px 8px;
   }
   .table td {
     display: grid;
-    grid-template-columns: minmax(0, 92px) minmax(0, 1fr);
-    gap: 8px;
-    padding: 3px 4px;
+    grid-template-columns: minmax(0, 84px) minmax(0, 1fr);
+    gap: 4px 10px;
+    align-items: start;
+    justify-items: start;
+    padding: 4px 4px;
     border: 0;
     text-align: left !important;
     white-space: normal !important;
   }
+  .table td.num .td-val { text-align: left; }
   .table td::before {
     content: attr(data-label);
+    grid-column: 1;
     color: var(--muted);
     font-weight: 650;
     font-size: 0.75rem;
+    line-height: 1.5;
+  }
+  .table td > * {
+    grid-column: 2;
+    justify-self: start;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .table td > .td-val {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    min-width: 0;
+    line-height: 1.5;
+  }
+  .table .td-title {
+    font-weight: 650;
+    color: var(--text);
+  }
+  .table .identity {
+    display: block;
+    width: 100%;
+    font-size: 0.72rem;
+    line-height: 1.4;
+    color: var(--muted);
+    overflow-wrap: break-word;
+  }
+  .table td .badge,
+  .table td .micro-tag {
+    width: auto;
+    max-width: 100%;
+    align-self: flex-start;
   }
   .table td.empty-row { display: block; text-align: center !important; }
   .table td.empty-row::before { content: none; }
@@ -1597,6 +1671,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       },
       desktopY: {
         tickfontSize: (desktopYAxis.tickfont && desktopYAxis.tickfont.size) || 10.5,
+        titleText: (desktopYAxis.title && desktopYAxis.title.text) || '',
         titleStandoff: (desktopYAxis.title && desktopYAxis.title.standoff) || 8,
       },
       desktopLegend: {
@@ -1881,6 +1956,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         xTickFontSize: state.desktopX.tickfontSize,
         xTitleStandoff: state.desktopX.titleStandoff,
         yTickFontSize: state.desktopY.tickfontSize,
+        yTitleText: state.desktopY.titleText,
         yTitleStandoff: state.desktopY.titleStandoff,
         legendY: state.desktopLegend.y,
         legendYAnchor: state.desktopLegend.yanchor,
@@ -1894,7 +1970,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     else topMargin = 72;
 
     const margin = state.isHeatmap
-      ? { l: 54, r: 46, t: topMargin, b: 32 }
+      ? { l: 66, r: 46, t: topMargin, b: 32 }
       : { l: 48, r: 14, t: topMargin, b: 40 };
 
     return {
@@ -1906,6 +1982,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       xTickFontSize: 9.5,
       xTitleStandoff: 6,
       yTickFontSize: 9.5,
+      yTitleText: state.isHeatmap ? '' : state.desktopY.titleText,
       yTitleStandoff: 4,
       legendY: 1.02,
       legendYAnchor: 'bottom',
@@ -1933,7 +2010,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       ...(plotLayout.yaxis || {}),
       fixedrange: true,
       tickfont: { ...((plotLayout.yaxis && plotLayout.yaxis.tickfont) || {}), size: cfg.yTickFontSize },
-      title: { ...((plotLayout.yaxis && plotLayout.yaxis.title) || {}), standoff: cfg.yTitleStandoff },
+      title: { ...((plotLayout.yaxis && plotLayout.yaxis.title) || {}), text: cfg.yTitleText, standoff: cfg.yTitleStandoff },
     };
     if (plotLayout.showlegend !== false) {
       plotLayout.legend = {
@@ -1965,6 +2042,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       'xaxis.title.standoff': cfg.xTitleStandoff,
       'yaxis.fixedrange': true,
       'yaxis.tickfont.size': cfg.yTickFontSize,
+      'yaxis.title.text': cfg.yTitleText,
       'yaxis.title.standoff': cfg.yTitleStandoff,
     };
     if (state.legendCount > 0) {
@@ -2251,17 +2329,28 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // 顶部导航栏滚动高亮
+  const navEl = document.querySelector('.nav');
   const navLinks = Array.from(document.querySelectorAll('.nav a[href^="#"]'));
   const sections = navLinks
     .map((link) => document.getElementById(link.getAttribute('href').slice(1)))
     .filter(Boolean);
   if ('IntersectionObserver' in window && sections.length) {
     const setActive = (id) => {
+      let activeLink = null;
       for (const link of navLinks) {
         const match = link.getAttribute('href') === `#${id}`;
         link.classList.toggle('is-active', match);
-        if (match) link.setAttribute('aria-current', 'location');
-        else link.removeAttribute('aria-current');
+        if (match) {
+          link.setAttribute('aria-current', 'location');
+          activeLink = link;
+        } else {
+          link.removeAttribute('aria-current');
+        }
+      }
+      if (activeLink && navEl && navEl.scrollWidth > navEl.clientWidth + 4) {
+        const targetLeft = activeLink.offsetLeft - (navEl.clientWidth - activeLink.offsetWidth) / 2;
+        const maxLeft = Math.max(0, navEl.scrollWidth - navEl.clientWidth);
+        navEl.scrollTo({ left: Math.max(0, Math.min(maxLeft, targetLeft)), behavior: 'smooth' });
       }
     };
     const visibleMap = new Map();
@@ -2309,9 +2398,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         const plot = plots.get(id);
         const state = chartStates.get(id);
         if (!plot || !state) continue;
-        const measured = entry.contentRect && entry.contentRect.width > 0
-          ? entry.contentRect.width
-          : plot.clientWidth;
+        const measured = plot.clientWidth > 0
+          ? plot.clientWidth
+          : (entry.contentRect && entry.contentRect.width > 0 ? entry.contentRect.width : 0);
         const nextWidth = Math.max(240, Math.floor(measured));
         if (Math.abs(nextWidth - state.lastWidth) >= 2) {
           pendingWidths.set(id, nextWidth);
