@@ -33,8 +33,13 @@ def test_light_theme_styles_and_plotly_light_palette(fixture_build):
         layout = spec["layout"]
         assert layout["plot_bgcolor"] == "#ffffff", cid
         assert layout["hoverlabel"]["bgcolor"] == "#ffffff", cid
+        assert layout["hoverlabel"]["font"]["color"] == "#0f172a", cid
         assert layout["xaxis"]["gridcolor"] == "#e2e8f0", cid
         assert layout["yaxis"]["gridcolor"] == "#e2e8f0", cid
+        if layout["xaxis"]["type"] == "date":
+            assert layout["hovermode"] == "x unified", cid
+        else:
+            assert layout["hovermode"] in {"closest", "x unified"}, cid
 
 
 def test_takeaway_prints_summary_once_and_uses_a_distinct_current_line(fixture_build):
@@ -152,6 +157,8 @@ def test_xss_escaping_in_cards_health_and_embedded_json(fixture_build):
     payload = '</script><img src=x onerror="alert(1)">'
     mutated = deepcopy(fixture_build.view_model)
     mutated["title_zh"] = f"看板 {payload}"
+    mutated["modules"][0]["title_en"] = f"Module {payload}"
+    mutated["modules"][0]["cards"][0]["name_en"] = f"Metric {payload}"
     mutated["modules"][0]["cards"][0]["explanation"]["current"] = f"说明 {payload}"
     mutated["health"]["rows"][0]["issue_zh"] = f"异常 {payload}"
     mutated["health"]["rows"][0]["diagnostic"] = payload
@@ -194,3 +201,56 @@ def test_offline_fallback_and_stale_or_cached_gray_rendering(fixture_build):
     assert "tone-gray" in dgs10_card["class"]
     assert dgs10_card.get("data-source") == "cached"
     assert "缓存" in dgs10_card.select_one(".badge").get_text()
+
+
+def test_bilingual_labels_and_chart_inspector_markup(fixture_build):
+    html = fixture_build.output.read_text(encoding="utf-8")
+    model = fixture_build.view_model
+    soup = BeautifulSoup(html, "html.parser")
+
+    # 全部 7 个章节与 20 个模块均有英文副标且前端完整渲染
+    assert len(model["sections"]) == 7
+    for sec in model["sections"]:
+        assert sec.get("title_en"), sec["id"]
+        zone = soup.select_one(f'section.zone#{sec["id"]} .zone-en')
+        assert zone is not None and zone.get_text(strip=True) == sec["title_en"]
+
+    for mod in model["modules"]:
+        assert mod.get("title_en"), mod["id"]
+        mod_en = soup.select_one(f'section.module#{mod["id"]} .module-en')
+        assert mod_en is not None and mod_en.get_text(strip=True) == mod["title_en"]
+
+    # 107 张卡片均含 name_en 与精致英文副标，底部 2 行白话保持纯中文流畅表达
+    for mod in model["modules"]:
+        for card in mod["cards"]:
+            assert card.get("name_en"), card["id"]
+    card_els = soup.select(".metric-card")
+    assert len(card_els) == 107
+    for card_el in card_els:
+        en_el = card_el.select_one(".card-en")
+        assert en_el is not None and en_el.get_text(strip=True), card_el.get("data-card-id")
+
+    hy_en = soup.select_one('[data-card-id="BAMLH0A0HYM2"] .card-en').get_text(" ", strip=True)
+    assert "US High Yield OAS" in hy_en and "BAMLH0A0HYM2" in hy_en
+    walcl_en = soup.select_one('[data-card-id="WALCL"] .card-en').get_text(" ", strip=True)
+    assert "WALCL" in walcl_en
+
+    # 五阶段传导链步骤卡及子信号明细均附英文专业名称
+    stage_ens = [el.get_text(strip=True) for el in soup.select(".chain-steps .stage-en")]
+    assert stage_ens == ["Backdrop", "Repo strain", "Reserve scarcity", "Transmission", "Amplification"]
+    assert len(soup.select(".chain-steps .stage-signals .sig-en")) >= 15
+
+    # 全部 37 张非空图表均带预填充读数条、◀/▶/最新步进按钮及键盘聚焦支持
+    inspectors = soup.select(".chart-inspector")
+    assert len(inspectors) == 37
+    for panel in soup.select(".chart-panel"):
+        assert panel.get("tabindex") == "0"
+        insp = panel.select_one(".chart-inspector")
+        assert insp is not None
+        x_txt = insp.select_one(".inspector-x").get_text(strip=True)
+        items_txt = insp.select_one(".inspector-items").get_text(" ", strip=True)
+        assert x_txt and items_txt
+        assert not re.search(r"\b(?:NaN|undefined|null)\b", f"{x_txt} {items_txt}")
+        assert insp.select_one('[data-step="-1"]') is not None
+        assert insp.select_one('[data-step="1"]') is not None
+        assert insp.select_one('[data-step="latest"]') is not None

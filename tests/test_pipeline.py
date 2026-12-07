@@ -45,12 +45,15 @@ def test_fixture_build_exposes_twenty_modules_and_complete_json_contract(tmp_pat
     assert model["built_at"]["beijing"].endswith("+08:00")
     for module in model["modules"]:
         assert module["cards"]
+        assert module["title_en"].strip()
         for card in module["cards"]:
+            assert card["name_en"].strip()
             assert card["state_zh"] != "参考"
             assert 20 <= len(card["explanation"]["what"]) <= 42
             assert card["explanation"]["current"].strip()
         for chart in module["chart_ids"]:
             assert chart in model["charts"]
+    assert all(sec["title_en"].strip() for sec in model["sections"])
     cards_by_id = {card["id"]: card for module in model["modules"] for card in module["cards"]}
     for summary_id in ("takeaway", "recent_changes", "tail_returns", "liquidity_calendar"):
         assert cards_by_id[summary_id]["state_zh"] == "摘要"

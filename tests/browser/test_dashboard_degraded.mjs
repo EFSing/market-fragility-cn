@@ -82,7 +82,32 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.deepEqual(pageErrors, [], `降级交互后存在 pageerror: ${pageErrors.join('; ')}`);
 
     await context.close();
-    console.log('PASS test_dashboard_degraded.mjs (missing reserves leg handled gracefully, remaining 2 legs synced)');
+
+    // 无 Plotly CDN 离线降级：图表提示未载入，但顶部读数条与 ◀/▶/最新 按钮仍完全可用
+    const offlineCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+    const offlinePage = await offlineCtx.newPage();
+    const offlineErrors = [];
+    offlinePage.on('pageerror', (err) => offlineErrors.push(String(err)));
+    await offlinePage.route('**/*plotly*', (route) => route.abort());
+    await offlinePage.goto(server.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await offlinePage.waitForFunction(() => document.documentElement.dataset.dashboardReady === 'true', null, {
+      timeout: 15000,
+    });
+    const offlineBefore = await offlinePage.evaluate(() => ({
+      emptyMsg: document.getElementById('fsi-history')?.textContent?.trim() || '',
+      x: document.querySelector('[data-inspector-for="fsi-history"]')?.dataset.pinnedX || '',
+    }));
+    assert.ok(offlineBefore.emptyMsg.includes('图表组件未载入'), `离线降级文案异常: ${offlineBefore.emptyMsg}`);
+    assert.ok(offlineBefore.x.length >= 10, `离线降级读数条未初始化: ${offlineBefore.x}`);
+    await offlinePage.click('[data-inspector-for="fsi-history"] [data-step="-1"]');
+    const offlineAfter = await offlinePage.evaluate(() =>
+      document.querySelector('[data-inspector-for="fsi-history"]')?.dataset.pinnedX || ''
+    );
+    assert.ok(offlineAfter < offlineBefore.x, `离线降级下 ◀ 步进失效: ${offlineAfter} vs ${offlineBefore.x}`);
+    assert.deepEqual(offlineErrors, [], `离线降级交互存在 pageerror: ${offlineErrors.join('; ')}`);
+    await offlineCtx.close();
+
+    console.log('PASS test_dashboard_degraded.mjs (missing reserves leg + offline Plotly fallback inspector verified)');
   } finally {
     await browser.close();
     await server.close();

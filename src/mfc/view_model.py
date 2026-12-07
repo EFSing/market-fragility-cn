@@ -24,10 +24,34 @@ from .sources.cftc import DISAGGREGATED_MARKETS, TFF_MARKETS
 from .sources.fred_catalog import CATALOG
 
 SECTIONS = (
-    ("overview", "总览"), ("backdrop", "L1 宏观背景"), ("conditions", "L2 融资与流动性"),
-    ("crowding", "L3 持仓拥挤度"), ("amplifiers", "L4 放大器与恢复"),
-    ("liquidity-calendar", "流动性日历"), ("data-health", "数据健康"),
+    ("overview", "总览", "Overview"),
+    ("backdrop", "L1 宏观背景", "L1 · Backdrop"),
+    ("conditions", "L2 融资与流动性", "L2 · Funding & Liquidity"),
+    ("crowding", "L3 持仓拥挤度", "L3 · Crowding"),
+    ("amplifiers", "L4 放大器与恢复", "L4 · Amplifiers & Recovery"),
+    ("liquidity-calendar", "流动性日历", "Liquidity Calendar"),
+    ("data-health", "数据健康", "Data Health"),
 )
+_CUSTOM_CODE_REF = {
+    "FSI": "FSI",
+    "LPI": "LPI",
+    "RMP": "RMP · WSHOBL",
+    "funding_price": "SOFR − IORB",
+    "reserves_pressure": "WRESBAL",
+    "tga_pressure": "TGA",
+    "reserves_gdp": "WRESBAL / GDP",
+    "NYFED_REPO": "NYFED_REPO",
+    "repo_tail": "SOFR99 − SOFR",
+    "net_liquidity": "WALCL − TGA − RRP",
+    "CP_TBILL": "DCPF3M − DTB3",
+    "TBILL_SOFR": "DTB3 − SOFR",
+    "DGS10_VOL": "DGS10",
+    "DGS2_VOL": "DGS2",
+    "GLD": "GLD",
+    "USO": "USO",
+    "SPY_GEX": "GEX",
+    "QQQ_GEX": "GEX",
+}
 BEIJING = timezone(timedelta(hours=8))
 _HISTORY_DETAILS = {"history", "rank_history", "raw_history", "factor_observation_dates"}
 _COLORS = {
@@ -119,6 +143,17 @@ def _health_table(health):
     return {"summary": summary, "total": len(rows), "rows": rows}
 
 
+def _code_ref(id: str, name_en: str) -> str | None:
+    ref = _CUSTOM_CODE_REF.get(id)
+    if ref is None and id in CATALOG:
+        ref = id
+    if not ref:
+        return None
+    if re.search(rf"(?<![A-Za-z0-9]){re.escape(ref)}(?![A-Za-z0-9])", name_en or "", re.I):
+        return None
+    return ref
+
+
 def _card(metric: Indicator, health, *, display=None, explanation=None):
     id = metric.id
     candidates = (f"nyfed:{id}", "fed:iorb", f"fred:{id}") if id == "IORB" else (f"nyfed:{id}", f"fed:h41:{id}", f"fred:{id}")
@@ -130,7 +165,9 @@ def _card(metric: Indicator, health, *, display=None, explanation=None):
             metric = replace(metric, source_status=SourceStatus.CACHED)
     what, current = explain_metric(metric) if explanation is None else explanation
     return {
-        "id": id, "name_zh": metric.name_zh, "state": metric.state.value, "state_zh": state_label(metric),
+        "id": id, "name_zh": metric.name_zh, "name_en": metric.name_en,
+        "code_ref": _code_ref(id, metric.name_en),
+        "state": metric.state.value, "state_zh": state_label(metric),
         "source_status": metric.source_status.value, "value": metric.value, "unit": metric.unit,
         "display_value": display if display is not None else format_value(metric.value, metric.unit),
         "observation_date": metric.observation_date, "fetched_at": metric.fetched_at, "reason": metric.reason,
@@ -141,8 +178,9 @@ def _card(metric: Indicator, health, *, display=None, explanation=None):
     }
 
 
-def _text_card(id, name, display, current, *, state="context", state_zh="摘要"):
-    return {"id": id, "name_zh": name, "state": state, "state_zh": state_zh, "source_status": "live",
+def _text_card(id, name, display, current, *, name_en="", code_ref=None, state="context", state_zh="摘要"):
+    return {"id": id, "name_zh": name, "name_en": name_en, "code_ref": code_ref,
+            "state": state, "state_zh": state_zh, "source_status": "live",
             "color": "gray", "value": None, "unit": "", "display_value": display,
             "observation_date": None, "fetched_at": None, "reason": current,
             "percentile": None, "zscore": None, "details": {},
@@ -183,36 +221,40 @@ def build_view_model(
     charts = build_charts(metrics, inputs)
     modules = []
 
-    def module(id, section, title, cards=(), chart_ids=(), **data):
+    def module(id, section, title, title_en, cards=(), chart_ids=(), **data):
         serialized = [item if isinstance(item, dict) else _card(item, health) for item in cards]
-        modules.append({"id": id, "section": section, "title_zh": title, "cards": serialized,
-                        "chart_ids": tuple(chart_ids), "data": data})
+        modules.append({"id": id, "section": section, "title_zh": title, "title_en": title_en,
+                        "cards": serialized, "chart_ids": tuple(chart_ids), "data": data})
 
     metrics_day = metrics.as_of
     chain = metrics.chain
-    module("fragility-chain", "overview", "五阶段脆弱性传导链", (chain.headline,),
+    module("fragility-chain", "overview", "五阶段脆弱性传导链", "Five-Stage Fragility Chain", (chain.headline,),
            stages=tuple(_stage_view(stage) for stage in chain.stages), events=chain_events,
            state_known=chain.state_known)
-    module("fsi", "overview", "资金压力指数（FSI）", (metrics.fsi.headline,),
+    module("fsi", "overview", "资金压力指数（FSI）", "Funding Stress Index (FSI)", (metrics.fsi.headline,),
            ("fsi-history", "fsi-comparison"), history=metrics.fsi.history, warning_levels=(60, 80, 95))
     recent = metrics.recent_changes
-    module("recent-changes", "overview", "近期变化",
+    module("recent-changes", "overview", "近期变化", "What Changed (7D)",
            (_text_card("recent_changes", "过去七天的变化", f"{len(recent.transitions)} 项迁移",
-                       f"记录 {len(recent.transitions)} 项状态迁移与 {len(recent.unusual_moves)} 项显著异动。"),
+                       f"记录 {len(recent.transitions)} 项状态迁移与 {len(recent.unusual_moves)} 项显著异动。",
+                       name_en="7-Day State Transitions"),
             *recent.unusual_moves), recent=recent)
     takeaway = key_takeaway(metrics)
-    module("key-takeaway", "overview", "核心结论",
-           (_text_card("takeaway", "当前市场压力摘要", takeaway, takeaway_context(metrics)),), summary_zh=takeaway)
+    module("key-takeaway", "overview", "核心结论", "Key Takeaway",
+           (_text_card("takeaway", "当前市场压力摘要", takeaway, takeaway_context(metrics),
+                       name_en="Key Takeaway"),), summary_zh=takeaway)
     lpi = metrics.lpi
     factor_dates = lpi.headline.details.get("factor_observation_dates", {})
     latest_factors = {id: max(dates.values(), default=None) for id, dates in factor_dates.items()}
-    module("lpi", "backdrop", "流动性压力指数（LPI）", (lpi.headline,), ("lpi-history", "lpi-factors"),
+    module("lpi", "backdrop", "流动性压力指数（LPI）", "Liquidity Pressure Index (LPI)", (lpi.headline,),
+           ("lpi-history", "lpi-factors"),
            common_as_of_week=lpi.common_as_of_week, factor_observation_dates=latest_factors,
            history=lpi.history, stale=lpi.stale, band_zh=lpi.band.label_zh if lpi.band else "不可用")
     sample_count = sum(item.sample_count for item in metrics.tail_returns if item.horizon_weeks == 4)
-    module("tail-returns", "backdrop", "流动性压力与随后收益",
+    module("tail-returns", "backdrop", "流动性压力与随后收益", "LPI Conditional Tail Returns",
            (_text_card("tail_returns", "条件尾部收益", f"{sample_count} 个四周样本",
-                       f"有 {sample_count} 个可计算四周收益的历史样本。"),),
+                       f"有 {sample_count} 个可计算四周收益的历史样本。",
+                       name_en="Conditional Tail Outcomes"),),
            collapsed=True, table=tuple({**asdict(item), "band_zh": item.band.label_zh} for item in metrics.tail_returns))
     f = metrics.funding
     leg_cards = [_card(leg.metric, health) for leg in (f.price, f.reserves, f.tga)]
@@ -220,51 +262,62 @@ def build_view_model(
         card.update(leg_status=leg.status.value, leg_status_zh=leg.status.label_zh, active=leg.active,
                     mixed_cadence=leg.mixed_cadence)
     module("funding-pressure", "conditions", "美元融资压力三腿共振",
+           "Dollar Funding Pressure (SOFR − IORB · Reserves · TGA)",
            (f.headline, *leg_cards), FUNDING_CHARTS, active_count=f.active_count,
            incomplete_data=f.incomplete_data, calendar_noise=f.calendar_noise,
            transmission_zh="财政部账户吸收资金，可能使银行准备金减少，并推高隔夜融资相对准备金的成本。")
-    module("reserves-gdp", "conditions", "准备金占 GDP 比重", (f.reserves_gdp,), ("reserves-gdp-history",))
-    module("nyfed-repo", "conditions", "纽约联储回购接纳量", (f.nyfed_repo,), ("repo-acceptance",))
+    module("reserves-gdp", "conditions", "准备金占 GDP 比重", "Reserves / GDP", (f.reserves_gdp,),
+           ("reserves-gdp-history",))
+    module("nyfed-repo", "conditions", "纽约联储回购接纳量", "NY Fed Repo Accepted", (f.nyfed_repo,),
+           ("repo-acceptance",))
     locus = metrics.locus
     tail = metrics.fsi.components["tail"]
-    module("funding-locus", "conditions", "融资明细与官方兜底工具",
+    module("funding-locus", "conditions", "融资明细与官方兜底工具", "Funding Locus & Backstops",
            (locus.headline, locus.secured_median, *(locus.spreads[id] for id in FUNDING_RATES),
             *(locus.volumes[id] for id in FUNDING_VOLUMES),
             replace(tail, id="repo_tail", name_zh="回购成交尾差"), *metrics.backstops.indicators.values()),
            ("locus-spreads", "locus-volume", "repo-tail-history", "backstop-history"), locus=locus.locus)
-    module("balance-sheet", "conditions", "联储资产负债表与净流动性",
+    module("balance-sheet", "conditions", "联储资产负债表与净流动性", "Fed Balance Sheet & Net Liquidity",
            tuple(metrics.balance.indicators.values()), ("net-liquidity-history", "liquidity-contributions", "rmp-history"))
-    module("credit", "conditions", "信用利差与金融条件", tuple(metrics.credit.indicators.values()),
+    module("credit", "conditions", "信用利差与金融条件", "Credit Spreads & Financial Conditions",
+           tuple(metrics.credit.indicators.values()),
            ("credit-oas", "credit-spreads", "financial-conditions"), oas_ids=OAS_IDS)
     rate_order = (*RATE_IDS, "DGS10_VOL", "DGS2_VOL")
-    module("rates", "conditions", "利率与期限溢价", tuple(metrics.rates.indicators[id] for id in rate_order),
+    module("rates", "conditions", "利率与期限溢价", "Rates & Term Premium",
+           tuple(metrics.rates.indicators[id] for id in rate_order),
            ("rate-curve", "rate-spreads", "real-inflation", "rate-volatility", "dollar-index", "bank-holdings"))
-    module("cftc-positioning", "crowding", "期货净仓与美债基差代理",
+    module("cftc-positioning", "crowding", "期货净仓与美债基差代理", "CFTC Positioning & Basis-Trade Proxy",
            (metrics.basis, *_positions(metrics)), ("cftc-heat", "basis-history"))
     concentration = metrics.spy_concentration
-    module("spy-concentration", "crowding", "标普 500 基金持仓集中度", (concentration.top5, concentration.top10),
+    module("spy-concentration", "crowding", "标普 500 基金持仓集中度", "S&P 500 Concentration (SPY)",
+           (concentration.top5, concentration.top10),
            ("spy-concentration-history",), sample_count=concentration.sample_count,
            sample_label_zh=(f"历史样本累积中（{concentration.sample_count}/60 天）" if concentration.insufficient_60_days
                             else f"已累积 {concentration.sample_count} 个持仓日"))
     ai = metrics.ai_breadth
-    module("ai-breadth", "crowding", "AI 龙头广度与相对强弱", (ai.above_50, ai.above_200, *ai.relative_strength.values()),
+    module("ai-breadth", "crowding", "AI 龙头广度与相对强弱", "AI Breadth & Relative Strength",
+           (ai.above_50, ai.above_200, *ai.relative_strength.values()),
            ("ai-relatives",), note_zh="按当前选定的成分篮子回看，存在幸存者偏差。")
     tape = metrics.tape
-    module("market-tape", "amplifiers", "市场盘面", (*tape.ratios.values(), tape.spy_volume, *tape.commodities.values()),
+    module("market-tape", "amplifiers", "市场盘面", "Market Tape",
+           (*tape.ratios.values(), tape.spy_volume, *tape.commodities.values()),
            ("tape-relatives",))
     gex = metrics.dealer_gex
-    module("dealer-gex", "amplifiers", "做市商 Gamma 敞口", tuple(reading.metric for reading in gex.values()),
+    module("dealer-gex", "amplifiers", "做市商 Gamma 敞口", "Dealer Gamma Exposure (GEX)",
+           tuple(reading.metric for reading in gex.values()),
            ("gex-spy", "gex-qqq"), cached={id: reading.cached for id, reading in gex.items()})
     recovery = metrics.recovery
-    module("recovery", "amplifiers", "去杠杆出清与恢复信号", (recovery.headline, *(vote.metric for vote in recovery.votes.values())),
+    module("recovery", "amplifiers", "去杠杆出清与恢复信号", "De-leveraging Recovery Signals",
+           (recovery.headline, *(vote.metric for vote in recovery.votes.values())),
            ("vix-curve", "crypto-history", "ndx-history", "sector-correlation"),
            confirmed=recovery.confirmed, evaluable=recovery.evaluable,
            votes={id: vote.confirmed for id, vote in recovery.votes.items()},
            counting_rule_zh="只计可评估的五项信号，做市商 Gamma 敞口用于描述放大风险。")
     calendar = metrics.calendar
-    module("liquidity-calendar", "liquidity-calendar", "未来 120 天流动性压力日历",
+    module("liquidity-calendar", "liquidity-calendar", "未来 120 天流动性压力日历", "120-Day Liquidity Calendar",
            (_text_card("liquidity_calendar", "流动性事件", f"{len(calendar.events)} 项",
-                       f"窗口内有 {len(calendar.events)} 项事件，季末和再融资结算计双倍权重。"),),
+                       f"窗口内有 {len(calendar.events)} 项事件，季末和再融资结算计双倍权重。",
+                       name_en="Upcoming Liquidity Events"),),
            ("liquidity-calendar-chart",), starts=calendar.starts, ends=calendar.ends,
            weeks=calendar.weeks, events=tuple({**asdict(item), "status_zh": item.status.label_zh} for item in calendar.events))
     model = {
@@ -273,7 +326,7 @@ def build_view_model(
         "mode": "fixture" if fixture else "live",
         "mode_label_zh": "离线演练数据" if fixture else "公开来源数据",
         "disclaimer_zh": "本看板衡量市场脆弱性和压力确认程度，仅供数据研究参考。读数不构成投资建议或涨跌预测。",
-        "sections": tuple({"id": id, "title_zh": name} for id, name in SECTIONS),
+        "sections": tuple({"id": id, "title_zh": name_zh, "title_en": name_en} for id, name_zh, name_en in SECTIONS),
         "modules": modules, "charts": charts,
         "chart_interactions": {"funding_charts": FUNDING_CHARTS, "funding_ranges": date_ranges(metrics_day)},
         "health": _health_table(health),

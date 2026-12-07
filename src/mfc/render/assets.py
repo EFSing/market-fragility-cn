@@ -267,6 +267,14 @@ h3 { font-size: 1.02rem; font-weight: 700; }
   color: var(--muted);
   font-weight: 600;
 }
+.hero-kpi-en {
+  margin-top: 1px;
+  font-size: 0.68rem;
+  color: var(--muted);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
 .hero-kpi-value {
   margin-top: 4px;
   font-size: 1.24rem;
@@ -338,8 +346,16 @@ main { padding-bottom: 56px; }
 .zone-title-wrap {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   min-width: 0;
+}
+.zone-en {
+  font-size: 0.86rem;
+  font-weight: 550;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+  line-height: 1.35;
 }
 .zone-tag {
   font-size: 0.76rem;
@@ -374,10 +390,29 @@ main { padding-bottom: 56px; }
   gap: 8px 16px;
   margin-bottom: 14px;
 }
+.module-head-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.module-title-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  min-width: 0;
+}
 .module-head h3 {
   font-size: 1.08rem;
   font-weight: 750;
   color: var(--text);
+}
+.module-en {
+  font-size: 0.8rem;
+  font-weight: 550;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .module-subtitle {
   margin-top: 3px;
@@ -471,6 +506,10 @@ main { padding-bottom: 56px; }
   gap: 8px;
   min-width: 0;
 }
+.card-title-group {
+  min-width: 0;
+  flex: 1 1 auto;
+}
 .card-heading h4 {
   font-size: 0.9rem;
   font-weight: 700;
@@ -479,6 +518,20 @@ main { padding-bottom: 56px; }
   min-width: 0;
 }
 .metric-card.wide .card-heading h4 { font-size: 0.98rem; }
+.card-en {
+  margin-top: 2px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: #64748b;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.card-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: #475569;
+}
 .card-badges {
   display: inline-flex;
   align-items: center;
@@ -709,6 +762,13 @@ main { padding-bottom: 56px; }
   font-weight: 750;
   color: var(--text);
 }
+.stage-en {
+  font-size: 0.72rem;
+  font-weight: 550;
+  color: var(--muted);
+  line-height: 1.3;
+  margin-top: -3px;
+}
 .stage-counts {
   display: flex;
   align-items: center;
@@ -758,6 +818,7 @@ main { padding-bottom: 56px; }
   gap: 6px;
 }
 .sig-name { font-weight: 600; color: var(--text); }
+.sig-en { font-weight: 500; color: var(--muted); font-size: 0.71rem; }
 .sig-state { font-weight: 700; white-space: nowrap; color: var(--tone); }
 .sig-reason { color: var(--muted); font-size: 0.72rem; }
 
@@ -871,6 +932,11 @@ main { padding-bottom: 56px; }
   padding: 12px 10px 4px;
   min-width: 0;
   overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+.chart-panel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .chart-title {
   padding: 0 6px 4px;
@@ -881,6 +947,132 @@ main { padding-bottom: 56px; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+.chart-inspector {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 10px;
+  margin: 4px 4px 6px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  min-width: 0;
+}
+.inspector-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-variant-numeric: tabular-nums;
+}
+.inspector-x {
+  font-weight: 750;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 0.73rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
+}
+.inspector-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+  min-width: 0;
+}
+.inspector-item {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--text-body);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.inspector-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.inspector-name {
+  color: var(--muted);
+  font-weight: 550;
+}
+.inspector-val {
+  color: var(--text);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.inspector-note {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 0.69rem;
+  font-weight: 650;
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.inspector-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.inspector-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  min-width: 30px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-body);
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  white-space: nowrap;
+}
+.inspector-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.inspector-btn:active:not(:disabled) {
+  background: #ccfbf1;
+}
+.inspector-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.inspector-latest {
+  padding: 0 9px;
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+.inspector-latest[data-at-latest="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  opacity: 0.85;
 }
 .plot {
   width: 100%;
@@ -1145,6 +1337,16 @@ footer strong { color: var(--text-body); }
   }
   .factor-dates, .health-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
   .chart-panel { padding: 10px 4px 2px; }
+  .chart-inspector {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    margin: 4px 2px 6px;
+    padding: 6px 8px;
+  }
+  .inspector-controls { justify-content: flex-end; }
+  .zone-en { font-size: 0.78rem; }
+  .module-en { font-size: 0.74rem; }
   .toolbar { gap: 8px; }
   .segmented button { padding: 4px 9px; font-size: 0.76rem; }
 
@@ -1205,19 +1407,464 @@ document.addEventListener('DOMContentLoaded', async () => {
   const charts = viewModel.charts || {};
   const interactions = viewModel.chart_interactions || {};
   const fundingIds = Array.isArray(interactions.funding_charts) ? interactions.funding_charts : [];
+  const fundingSet = new Set(fundingIds);
   const fundingRanges = interactions.funding_ranges || {};
   const plots = new Map();
+  const chartStates = new Map();
+
+  const clone = (obj) => JSON.parse(JSON.stringify(obj));
+
+  const parseTs = (raw) => {
+    if (typeof raw === 'number') return raw;
+    const str = String(raw || '').trim();
+    if (!str) return NaN;
+    const normalized = str.includes(' ') && !str.includes('T') ? str.replace(' ', 'T') : str;
+    return Date.parse(normalized);
+  };
+
+  const formatXLabel = (raw, axisType) => {
+    if (axisType === 'date') {
+      const str = String(raw);
+      if (str.length > 10 && str.includes('T') && !str.slice(11, 19).startsWith('00:00:00')) {
+        return `${str.slice(0, 10)} ${str.slice(11, 16)} UTC`;
+      }
+      return str.slice(0, 10);
+    }
+    if (axisType === 'linear') {
+      const num = Number(raw);
+      if (Number.isFinite(num)) {
+        return Math.abs(num - Math.round(num)) < 1e-9
+          ? String(Math.round(num))
+          : num.toFixed(2).replace(/\.?0+$/, '');
+      }
+    }
+    return String(raw);
+  };
+
+  const formatNumber = (val, unit) => {
+    if (!Number.isFinite(val)) return '—';
+    const abs = Math.abs(val);
+    let text;
+    if ((unit === '张' || unit === '项') && Math.abs(val - Math.round(val)) < 1e-6) {
+      text = Math.round(val).toLocaleString('en-US');
+    } else if (unit === '比值' || unit === '相关系数' || (!unit && abs < 10)) {
+      text = val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+    } else if (unit === '%' && abs > 0 && abs < 0.1) {
+      text = val.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+    } else {
+      text = val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    if (!unit) return text;
+    if (unit === '%') return `${text}%`;
+    return `${text} ${unit}`;
+  };
+
+  const heatDotColor = (pct) => {
+    if (pct <= 25) return '#0284c7';
+    if (pct <= 50) return '#38bdf8';
+    if (pct <= 75) return '#f59e0b';
+    return '#dc2626';
+  };
+
+  const buildChartState = (id, spec, panelEl) => {
+    if (!spec || !Array.isArray(spec.data) || spec.data.length === 0) return null;
+    const layout = spec.layout || {};
+    const axisType = (layout.xaxis && layout.xaxis.type) || 'date';
+    const fallbackUnit = (layout.yaxis && layout.yaxis.title && layout.yaxis.title.text) || '';
+    const traces = spec.data;
+    const isHeatmap = traces.length === 1 && traces[0].type === 'heatmap';
+    const isStackedBar = layout.barmode === 'relative' && traces.every((t) => t.type === 'bar');
+    const useOverlay = !isHeatmap && !isStackedBar;
+    const baseShapes = clone(Array.isArray(layout.shapes) ? layout.shapes : []);
+    let xList = [];
+
+    if (isHeatmap) {
+      const tr = traces[0];
+      const xs = Array.isArray(tr.x) ? tr.x : [];
+      const zs = Array.isArray(tr.z) && Array.isArray(tr.z[0]) ? tr.z[0] : [];
+      const unit = tr.meta && 'unit' in tr.meta ? String(tr.meta.unit) : fallbackUnit;
+      const name = String(tr.name || '净持仓分位');
+      for (let i = 0; i < xs.length; i += 1) {
+        const zv = zs[i];
+        if (!Number.isFinite(zv)) continue;
+        xList.push({
+          key: String(xs[i]),
+          raw: xs[i],
+          label: String(xs[i]),
+          ts: NaN,
+          dayKey: null,
+          num: i,
+          items: [{ color: heatDotColor(zv), name, val: zv, unit, note: null }],
+        });
+      }
+    } else {
+      const map = new Map();
+      for (const tr of traces) {
+        const xs = Array.isArray(tr.x) ? tr.x : [];
+        const ys = Array.isArray(tr.y) ? tr.y : [];
+        const custom = Array.isArray(tr.customdata) ? tr.customdata : [];
+        const unit = tr.meta && 'unit' in tr.meta ? String(tr.meta.unit) : fallbackUnit;
+        const markerColor = tr.marker && tr.marker.color;
+        const lineColor = tr.line && tr.line.color;
+        const trName = String(tr.name || '');
+        for (let i = 0; i < xs.length; i += 1) {
+          const yv = ys[i];
+          if (!Number.isFinite(yv)) continue;
+          const xv = xs[i];
+          const key = axisType === 'linear' ? Number(xv) : String(xv);
+          let entry = map.get(key);
+          if (!entry) {
+            entry = {
+              key,
+              raw: xv,
+              label: formatXLabel(xv, axisType),
+              ts: axisType === 'date' ? parseTs(xv) : NaN,
+              dayKey: axisType === 'date' ? String(xv).slice(0, 10) : null,
+              num: axisType === 'linear' ? Number(xv) : NaN,
+              items: [],
+            };
+            map.set(key, entry);
+          }
+          let color = '#0f766e';
+          if (Array.isArray(markerColor) && markerColor[i]) color = String(markerColor[i]);
+          else if (typeof markerColor === 'string') color = markerColor;
+          else if (typeof lineColor === 'string') color = lineColor;
+          const note = i < custom.length && custom[i] ? String(custom[i]) : null;
+          entry.items.push({ color, name: trName, val: yv, unit, note });
+        }
+      }
+      xList = Array.from(map.values());
+      if (axisType === 'date') {
+        xList.sort((a, b) => (a.ts - b.ts) || String(a.raw).localeCompare(String(b.raw)));
+      } else if (axisType === 'linear') {
+        xList.sort((a, b) => a.num - b.num);
+      }
+    }
+
+    if (xList.length === 0) return null;
+    const inspectorEl = panelEl ? panelEl.querySelector(`[data-inspector-for="${id}"]`) : null;
+    return {
+      id,
+      spec,
+      axisType,
+      isHeatmap,
+      useOverlay,
+      baseShapes,
+      xList,
+      overlayIndex: traces.length,
+      currentIndex: xList.length - 1,
+      panelEl,
+      inspectorEl,
+      readoutEl: inspectorEl ? inspectorEl.querySelector('[data-inspector-readout]') : null,
+      prevBtn: inspectorEl ? inspectorEl.querySelector('[data-step="-1"]') : null,
+      nextBtn: inspectorEl ? inspectorEl.querySelector('[data-step="1"]') : null,
+      latestBtn: inspectorEl ? inspectorEl.querySelector('[data-step="latest"]') : null,
+      lastPlotlyClickAt: 0,
+    };
+  };
+
+  const buildPinShapes = (state, idx) => {
+    const entry = state.xList[idx];
+    const xCoord = state.axisType === 'category' ? idx : entry.raw;
+    const line = {
+      type: 'line',
+      xref: 'x',
+      x0: xCoord,
+      x1: xCoord,
+      yref: 'paper',
+      y0: 0,
+      y1: 1,
+      line: { color: '#0f766e', width: 1.5, dash: 'dot' },
+      name: 'mfc-pin-crosshair',
+    };
+    if (state.isHeatmap) {
+      return [
+        line,
+        {
+          type: 'rect',
+          xref: 'x',
+          x0: idx - 0.48,
+          x1: idx + 0.48,
+          yref: 'paper',
+          y0: 0,
+          y1: 1,
+          line: { color: '#0f766e', width: 2 },
+          fillcolor: 'rgba(15,118,110,0.06)',
+          name: 'mfc-pin-box',
+        },
+      ];
+    }
+    return [line];
+  };
+
+  const buildOverlayPoints = (state, idx) => {
+    const entry = state.xList[idx];
+    const hx = [];
+    const hy = [];
+    const hc = [];
+    for (const item of entry.items) {
+      hx.push(entry.raw);
+      hy.push(item.val);
+      hc.push(item.color);
+    }
+    return { hx, hy, hc };
+  };
+
+  const renderInspectorReadout = (state) => {
+    const entry = state.xList[state.currentIndex];
+    if (!entry || !state.inspectorEl || !state.readoutEl) return;
+    state.inspectorEl.dataset.pinnedX = entry.label;
+    state.inspectorEl.dataset.pinnedIndex = String(state.currentIndex);
+
+    const frag = document.createDocumentFragment();
+    const xSpan = document.createElement('span');
+    xSpan.className = 'inspector-x';
+    xSpan.textContent = entry.label;
+    frag.appendChild(xSpan);
+
+    const itemsWrap = document.createElement('span');
+    itemsWrap.className = 'inspector-items';
+    for (const item of entry.items) {
+      const itemEl = document.createElement('span');
+      itemEl.className = 'inspector-item';
+
+      const dot = document.createElement('span');
+      dot.className = 'inspector-dot';
+      dot.style.background = item.color;
+      itemEl.appendChild(dot);
+
+      if (item.name) {
+        const nameEl = document.createElement('span');
+        nameEl.className = 'inspector-name';
+        nameEl.textContent = item.name;
+        itemEl.appendChild(nameEl);
+      }
+
+      const valEl = document.createElement('span');
+      valEl.className = 'inspector-val';
+      valEl.textContent = formatNumber(item.val, item.unit);
+      itemEl.appendChild(valEl);
+
+      if (item.note) {
+        const noteEl = document.createElement('span');
+        noteEl.className = 'inspector-note';
+        noteEl.textContent = item.note;
+        itemEl.appendChild(noteEl);
+      }
+      itemsWrap.appendChild(itemEl);
+    }
+    frag.appendChild(itemsWrap);
+    state.readoutEl.replaceChildren(frag);
+
+    const atFirst = state.currentIndex <= 0;
+    const atLatest = state.currentIndex >= state.xList.length - 1;
+    if (state.prevBtn) state.prevBtn.disabled = atFirst;
+    if (state.nextBtn) state.nextBtn.disabled = atLatest;
+    if (state.latestBtn) {
+      state.latestBtn.disabled = atLatest;
+      state.latestBtn.dataset.atLatest = String(atLatest);
+    }
+  };
+
+  const findIndexOnOrBeforeDay = (state, targetDayKey) => {
+    let best = 0;
+    for (let i = 0; i < state.xList.length; i += 1) {
+      const d = state.xList[i].dayKey;
+      if (d && d <= targetDayKey) best = i;
+      else if (d && d > targetDayKey) break;
+    }
+    return best;
+  };
+
+  const findNearestIndexFromX = (state, xVal) => {
+    if (xVal === null || xVal === undefined) return -1;
+    if (state.axisType === 'category') {
+      const str = String(xVal);
+      const exact = state.xList.findIndex((e) => e.key === str);
+      if (exact >= 0) return exact;
+      const n = Math.round(Number(xVal));
+      if (Number.isFinite(n)) return Math.max(0, Math.min(state.xList.length - 1, n));
+      return -1;
+    }
+    if (state.axisType === 'linear') {
+      const target = Number(xVal);
+      if (!Number.isFinite(target)) return -1;
+      let bestIdx = 0;
+      let bestDiff = Infinity;
+      for (let i = 0; i < state.xList.length; i += 1) {
+        const diff = Math.abs(state.xList[i].num - target);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
+    }
+    const str = String(xVal);
+    const exact = state.xList.findIndex((e) => e.key === str);
+    if (exact >= 0) return exact;
+    const day = str.slice(0, 10);
+    const sameDay = state.xList.findIndex((e) => e.dayKey === day);
+    if (sameDay >= 0 && !str.includes('T') && !str.includes(' ')) return sameDay;
+    const targetTs = parseTs(str);
+    if (!Number.isFinite(targetTs)) return -1;
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < state.xList.length; i += 1) {
+      const diff = Math.abs(state.xList[i].ts - targetTs);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  };
+
+  const findNearestIndexFromClick = (state, plot, clientX, clientY) => {
+    const fl = plot && plot._fullLayout;
+    const xaxis = fl && fl.xaxis;
+    const size = fl && fl._size;
+    if (!xaxis || !size || typeof xaxis.p2c !== 'function') return -1;
+    const rect = plot.getBoundingClientRect();
+    const relX = clientX - rect.left - size.l;
+    const relY = clientY - rect.top - size.t;
+    if (relX < 0 || relX > size.w || relY < 0 || relY > size.h) return -1;
+    const clickC = xaxis.p2c(relX);
+    if (!Number.isFinite(clickC)) return -1;
+    if (state.axisType === 'category') {
+      return Math.max(0, Math.min(state.xList.length - 1, Math.round(clickC)));
+    }
+    let bestIdx = -1;
+    let bestDiff = Infinity;
+    for (let i = 0; i < state.xList.length; i += 1) {
+      const entry = state.xList[i];
+      const cVal = typeof xaxis.d2c === 'function'
+        ? xaxis.d2c(entry.raw)
+        : (state.axisType === 'linear' ? entry.num : entry.ts);
+      if (!Number.isFinite(cVal)) continue;
+      const diff = Math.abs(cVal - clickC);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  };
+
+  // 三腿联动控制状态提前声明，供步进自动平移与范围切换互调
+  const rangeButtons = Array.from(document.querySelectorAll('[data-range]'));
+  const fundingSection = document.getElementById('funding-pressure');
+  let syncing = false;
+  let activeRange = '6M';
+
+  const updatePlotPin = async (state, { ensureVisible = false } = {}) => {
+    const plot = plots.get(state.id);
+    if (!plot || !window.Plotly) return;
+    const entry = state.xList[state.currentIndex];
+    const relayoutPayload = { shapes: [...state.baseShapes, ...buildPinShapes(state, state.currentIndex)] };
+    let pannedRange = null;
+    if (ensureVisible && state.axisType === 'date' && plot.layout && plot.layout.xaxis && Array.isArray(plot.layout.xaxis.range) && plot.layout.xaxis.range.length === 2) {
+      const r0 = parseTs(plot.layout.xaxis.range[0]);
+      const r1 = parseTs(plot.layout.xaxis.range[1]);
+      if (Number.isFinite(r0) && Number.isFinite(r1) && Number.isFinite(entry.ts) && (entry.ts < r0 || entry.ts > r1)) {
+        const span = Math.max(86400000, r1 - r0);
+        const pad = Math.min(span * 0.1, 7 * 86400000);
+        const startMs = entry.ts < r0 ? entry.ts - pad : entry.ts + pad - span;
+        const endMs = startMs + span;
+        pannedRange = [new Date(startMs).toISOString().slice(0, 10), new Date(endMs).toISOString().slice(0, 10)];
+        relayoutPayload['xaxis.range'] = pannedRange;
+        relayoutPayload['xaxis.autorange'] = false;
+      }
+    }
+    try {
+      await window.Plotly.relayout(plot, relayoutPayload);
+      if (state.useOverlay) {
+        const { hx, hy, hc } = buildOverlayPoints(state, state.currentIndex);
+        await window.Plotly.restyle(plot, { x: [hx], y: [hy], 'marker.line.color': [hc] }, [state.overlayIndex]);
+      }
+      if (pannedRange && fundingSet.has(state.id)) {
+        void applyFundingRange(pannedRange, 'custom', state.id);
+      }
+    } catch {
+      // 保持读数条可用
+    }
+  };
+
+  const pinChart = (id, nextIdx, { syncGroup = true, ensureVisible = false, isLatestAction = false } = {}) => {
+    const state = chartStates.get(id);
+    if (!state) return;
+    const clamped = Math.max(0, Math.min(state.xList.length - 1, nextIdx));
+    state.currentIndex = clamped;
+    renderInspectorReadout(state);
+    void updatePlotPin(state, { ensureVisible });
+
+    if (syncGroup && fundingSet.has(id)) {
+      const targetDay = state.xList[clamped].dayKey;
+      for (const otherId of fundingIds) {
+        if (otherId === id || !chartStates.has(otherId)) continue;
+        const other = chartStates.get(otherId);
+        other.currentIndex = isLatestAction
+          ? other.xList.length - 1
+          : (targetDay ? findIndexOnOrBeforeDay(other, targetDay) : other.currentIndex);
+        renderInspectorReadout(other);
+        void updatePlotPin(other, { ensureVisible: false });
+      }
+    }
+  };
 
   const showEmpty = (target, text) => {
     target.classList.add('plot-empty');
     target.textContent = text;
   };
 
+  // 先基于内嵌 JSON 初始化全部读数条与按钮事件（离线/无 Plotly CDN 下同样完整可用）
   const chartNodes = Array.from(document.querySelectorAll('[data-chart-id]'));
+  for (const target of chartNodes) {
+    const id = target.dataset.chartId;
+    const spec = charts[id];
+    const panelEl = target.closest('.chart-panel');
+    const state = buildChartState(id, spec, panelEl);
+    if (!state) continue;
+    chartStates.set(id, state);
+    renderInspectorReadout(state);
+
+    if (state.prevBtn) {
+      state.prevBtn.addEventListener('click', () => {
+        pinChart(id, state.currentIndex - 1, { syncGroup: true, ensureVisible: true });
+      });
+    }
+    if (state.nextBtn) {
+      state.nextBtn.addEventListener('click', () => {
+        pinChart(id, state.currentIndex + 1, { syncGroup: true, ensureVisible: true });
+      });
+    }
+    if (state.latestBtn) {
+      state.latestBtn.addEventListener('click', () => {
+        pinChart(id, state.xList.length - 1, { syncGroup: true, ensureVisible: true, isLatestAction: true });
+      });
+    }
+    if (panelEl) {
+      panelEl.addEventListener('keydown', (ev) => {
+        if (ev.key === 'ArrowLeft') {
+          ev.preventDefault();
+          pinChart(id, state.currentIndex - 1, { syncGroup: true, ensureVisible: true });
+        } else if (ev.key === 'ArrowRight') {
+          ev.preventDefault();
+          pinChart(id, state.currentIndex + 1, { syncGroup: true, ensureVisible: true });
+        } else if (ev.key === 'End') {
+          ev.preventDefault();
+          pinChart(id, state.xList.length - 1, { syncGroup: true, ensureVisible: true, isLatestAction: true });
+        }
+      });
+    }
+  }
+
+  // 再挂载 Plotly 图表、初始垂直定位标线、高亮点与点击锁定监听
   const renderJobs = chartNodes.map(async (target) => {
     const id = target.dataset.chartId;
     const spec = charts[id];
-    if (!spec || !Array.isArray(spec.data) || spec.data.length === 0) {
+    const state = chartStates.get(id);
+    if (!spec || !Array.isArray(spec.data) || spec.data.length === 0 || !state) {
       showEmpty(target, '暂无可绘制观测');
       return;
     }
@@ -1226,25 +1873,67 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     try {
-      await window.Plotly.newPlot(target, spec.data, spec.layout || {}, {
+      const plotData = clone(spec.data);
+      if (state.useOverlay) {
+        const { hx, hy, hc } = buildOverlayPoints(state, state.currentIndex);
+        plotData.push({
+          type: 'scatter',
+          mode: 'markers',
+          showlegend: false,
+          hoverinfo: 'skip',
+          name: '__mfc_pin_marker__',
+          x: hx,
+          y: hy,
+          marker: {
+            size: 9,
+            color: '#ffffff',
+            line: { color: hc, width: 2.5 },
+          },
+        });
+      }
+      const plotLayout = clone(spec.layout || {});
+      plotLayout.shapes = [...state.baseShapes, ...buildPinShapes(state, state.currentIndex)];
+
+      await window.Plotly.newPlot(target, plotData, plotLayout, {
         responsive: true,
         displayModeBar: false,
         scrollZoom: false,
         displaylogo: false,
       });
       plots.set(id, target);
+
+      if (typeof target.on === 'function') {
+        target.on('plotly_click', (ev) => {
+          if (!ev || !Array.isArray(ev.points) || !ev.points.length) return;
+          state.lastPlotlyClickAt = performance.now();
+          const idx = findNearestIndexFromX(state, ev.points[0].x);
+          if (idx >= 0) {
+            pinChart(id, idx, { syncGroup: true, ensureVisible: false });
+          }
+        });
+      }
+
+      let downX = 0;
+      let downY = 0;
+      target.addEventListener('pointerdown', (ev) => {
+        downX = ev.clientX;
+        downY = ev.clientY;
+      });
+      target.addEventListener('click', (ev) => {
+        if (performance.now() - state.lastPlotlyClickAt < 100) return;
+        if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 6) return;
+        const idx = findNearestIndexFromClick(state, target, ev.clientX, ev.clientY);
+        if (idx >= 0) {
+          pinChart(id, idx, { syncGroup: true, ensureVisible: false });
+        }
+      });
     } catch {
       showEmpty(target, '图表暂无法绘制，可继续查看下方数值与表格');
     }
   });
   await Promise.all(renderJobs);
 
-  // 三腿联动控制（按钮切换 + 双向拖动缩放同步）
-  const rangeButtons = Array.from(document.querySelectorAll('[data-range]'));
-  const fundingSection = document.getElementById('funding-pressure');
-  let syncing = false;
-  let activeRange = '6M';
-
+  // 三腿联动控制（按钮切换 + 双向拖动缩放同步 + 窗口越界自动重定位）
   const applyFundingRange = async (range, label, sourceId) => {
     if (syncing || !Array.isArray(range) || range.length !== 2) return;
     syncing = true;
@@ -1252,6 +1941,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     for (const btn of rangeButtons) {
       btn.setAttribute('aria-pressed', String(btn.dataset.range === label));
     }
+    const startDay = String(range[0]).slice(0, 10);
+    const endDay = String(range[1]).slice(0, 10);
     try {
       const targets = fundingIds.filter((id) => id !== sourceId && plots.has(id));
       await Promise.allSettled(
@@ -1262,6 +1953,18 @@ document.addEventListener('DOMContentLoaded', async () => {
           })
         )
       );
+      const pinAdjustments = [];
+      for (const id of fundingIds) {
+        const st = chartStates.get(id);
+        if (!st) continue;
+        const curDay = st.xList[st.currentIndex] && st.xList[st.currentIndex].dayKey;
+        if (curDay && (curDay < startDay || curDay > endDay)) {
+          st.currentIndex = findIndexOnOrBeforeDay(st, endDay);
+          renderInspectorReadout(st);
+          pinAdjustments.push(updatePlotPin(st, { ensureVisible: false }));
+        }
+      }
+      if (pinAdjustments.length) await Promise.allSettled(pinAdjustments);
     } finally {
       syncing = false;
       if (fundingSection) fundingSection.dataset.fundingRange = activeRange;
