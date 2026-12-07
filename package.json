@@ -1,0 +1,12 @@
+{
+  "name": "market-fragility-cn-browser-tests",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:browser": "node tests/browser/test_dashboard_browser.mjs && node tests/browser/test_dashboard_degraded.mjs && node tests/browser/test_dashboard_fred_cache.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.52.0"
+  }
+}

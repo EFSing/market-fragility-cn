@@ -1,0 +1,169 @@
+from copy import deepcopy
+from datetime import UTC, datetime
+from json import loads
+import re
+
+from bs4 import BeautifulSoup
+import pytest
+
+from mfc.pipeline import build_fixture_inputs, run_build
+from mfc.render import render_dashboard_html
+
+
+@pytest.fixture(scope="module")
+def fixture_build(tmp_path_factory):
+    root = tmp_path_factory.mktemp("render")
+    stamp = datetime(2026, 12, 7, 2, tzinfo=UTC)
+    inputs = build_fixture_inputs(stamp.date())
+    return run_build(root / "index.html", root / "data", fixture=True, save_state=False,
+                     as_of=stamp.date(), inputs=inputs)
+
+
+def test_light_theme_styles_and_plotly_light_palette(fixture_build):
+    html = fixture_build.output.read_text(encoding="utf-8")
+    assert '<meta name="color-scheme" content="light">' in html
+    assert "color-scheme: light;" in html
+    assert "--bg: #f6f8fb;" in html
+    assert "--surface: #ffffff;" in html
+    assert "color-scheme:dark" not in html and "#0d1117" not in html
+
+    charts = fixture_build.view_model["charts"]
+    assert len(charts) == 37
+    for cid, spec in charts.items():
+        layout = spec["layout"]
+        assert layout["plot_bgcolor"] == "#ffffff", cid
+        assert layout["hoverlabel"]["bgcolor"] == "#ffffff", cid
+        assert layout["xaxis"]["gridcolor"] == "#e2e8f0", cid
+        assert layout["yaxis"]["gridcolor"] == "#e2e8f0", cid
+
+
+def test_takeaway_prints_summary_once_and_uses_a_distinct_current_line(fixture_build):
+    html = fixture_build.output.read_text(encoding="utf-8")
+    section = BeautifulSoup(html, "html.parser").select_one("#key-takeaway")
+    model = next(item for item in fixture_build.view_model["modules"] if item["id"] == "key-takeaway")
+    summary = model["data"]["summary_zh"]
+    assert model["cards"][0]["display_value"] == summary
+    assert section.get_text(" ", strip=True).count(summary) == 1
+    current = section.select_one('[data-line="current"] .exp-text').get_text(strip=True)
+    assert summary not in current and "监测" in current
+
+
+def test_all_modules_cards_charts_and_permanent_two_line_explainers(fixture_build):
+    html = fixture_build.output.read_text(encoding="utf-8")
+    model = fixture_build.view_model
+    soup = BeautifulSoup(html, "html.parser")
+
+    # 顶部导航 7 章节全部锚点有效
+    nav_links = soup.select(".site-header .nav a[href^='#']")
+    assert len(nav_links) == 7
+    for link in nav_links:
+        target_id = link["href"].lstrip("#")
+        assert soup.find(id=target_id) is not None, target_id
+
+    # 20 个模块全部渲染
+    expected_modules = [m["id"] for m in model["modules"]]
+    assert len(expected_modules) == 20
+    for mid in expected_modules:
+        assert soup.find("section", id=mid) is not None, f"missing module {mid}"
+
+    # 107 张卡片全部渲染且每张均带有不可折叠常驻 2 行白话
+    expected_cards = [c["id"] for m in model["modules"] for c in m["cards"]]
+    rendered_cards = soup.select(".metric-card")
+    assert len(rendered_cards) == len(expected_cards) == 107
+    for card_el in rendered_cards:
+        explainer = card_el.select_one(".explainer")
+        assert explainer is not None, card_el.get("data-card-id")
+        assert explainer.find_parent("details") is None, "explainer must never be collapsed"
+        what_p = explainer.select_one('p[data-line="what"]')
+        curr_p = explainer.select_one('p[data-line="current"]')
+        assert what_p is not None and curr_p is not None
+        assert "看什么" in what_p.get_text()
+        assert "当前" in curr_p.get_text()
+        assert what_p.select_one(".exp-text").get_text(strip=True)
+        assert curr_p.select_one(".exp-text").get_text(strip=True)
+
+    # 37 张图表容器完整对齐
+    chart_els = soup.select("[data-chart-id]")
+    assert {el["data-chart-id"] for el in chart_els} == set(model["charts"].keys())
+
+    # 五阶段传导链 5 张步骤卡含白话与可展开明细
+    stages = soup.select(".chain-steps .stage-card")
+    assert len(stages) == 5
+    for st in stages:
+        assert st.select_one('.explainer p[data-line="what"]') is not None
+        assert st.select_one('.explainer p[data-line="current"]') is not None
+        assert st.select_one("details.stage-detail") is not None
+
+    # 三腿因果链与 3M/6M/1Y/3Y 切换按钮
+    assert len(soup.select("#funding-pressure .tx-node")) == 3
+    range_btns = soup.select("#funding-pressure [data-range]")
+    assert [btn["data-range"] for btn in range_btns] == ["3M", "6M", "1Y", "3Y"]
+    assert soup.select_one('#funding-pressure [data-range="6M"]')["aria-pressed"] == "true"
+
+    # 条件尾部收益默认折叠
+    tail_details = soup.select_one("#tail-returns details.disclosure")
+    assert tail_details is not None and not tail_details.has_attr("open")
+
+    # AI 成分股 19 只标签板（50/200 日各 19 只）
+    boards = soup.select("#ai-breadth .member-board")
+    assert len(boards) == 2
+    assert all(len(board.select(".member-chip")) == 19 for board in boards)
+
+    # 恢复信号说明与日历/健康筛选控件
+    assert "做市商 Gamma" in soup.select_one("#recovery").get_text()
+    assert len(soup.select("[data-calendar-filter]")) == 4
+    assert len(soup.select("[data-health-filter]")) == 3
+
+    # 可见正文不含 NaN / undefined / null
+    for tag in soup(["script", "style"]):
+        tag.decompose()
+    visible_text = soup.get_text(" ", strip=True)
+    assert not re.search(r"\b(?:NaN|undefined|null)\b", visible_text)
+
+
+def test_xss_escaping_in_cards_health_and_embedded_json(fixture_build):
+    payload = '</script><img src=x onerror="alert(1)">'
+    mutated = deepcopy(fixture_build.view_model)
+    mutated["title_zh"] = f"看板 {payload}"
+    mutated["modules"][0]["cards"][0]["explanation"]["current"] = f"说明 {payload}"
+    mutated["health"]["rows"][0]["issue_zh"] = f"异常 {payload}"
+    mutated["health"]["rows"][0]["diagnostic"] = payload
+
+    rendered = render_dashboard_html(mutated)
+    assert "<img" not in rendered
+    assert 'onerror="alert(1)"' not in rendered
+    assert payload not in rendered
+    encoded = re.search(r'<script id="mfc-view-model" type="application/json">(.*?)</script>', rendered).group(1)
+    assert loads(encoded) == mutated
+
+
+def test_offline_fallback_and_stale_or_cached_gray_rendering(fixture_build):
+    mutated = deepcopy(fixture_build.view_model)
+    lpi_mod = next(m for m in mutated["modules"] if m["id"] == "lpi")
+    lpi_mod["data"]["stale"] = True
+    lpi_mod["cards"][0]["source_status"] = "stale"
+    lpi_mod["cards"][0]["state_zh"] = "过期"
+    lpi_mod["cards"][0]["color"] = "gray"
+
+    rates_mod = next(m for m in mutated["modules"] if m["id"] == "rates")
+    dgs10 = next(c for c in rates_mod["cards"] if c["id"] == "DGS10")
+    dgs10["source_status"] = "cached"
+    dgs10["state_zh"] = "缓存"
+    dgs10["color"] = "gray"
+
+    rendered = render_dashboard_html(mutated)
+    assert "图表组件未载入，可继续查看下方数值与表格" in rendered
+
+    soup = BeautifulSoup(rendered, "html.parser")
+    lpi_card = soup.select_one('[data-card-id="LPI"]')
+    assert lpi_card is not None
+    assert "tone-gray" in lpi_card["class"]
+    assert lpi_card.get("data-stale") == "true"
+    assert "过期" in lpi_card.select_one(".badge").get_text()
+    assert "超过鲜度门槛" in soup.select_one("#lpi").get_text()
+
+    dgs10_card = soup.select_one('[data-card-id="DGS10"]')
+    assert dgs10_card is not None
+    assert "tone-gray" in dgs10_card["class"]
+    assert dgs10_card.get("data-source") == "cached"
+    assert "缓存" in dgs10_card.select_one(".badge").get_text()

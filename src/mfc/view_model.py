@@ -11,7 +11,7 @@ import numpy as np
 
 from .content.explainers import (
     SIGNAL_STATES, STAGE_STATES, WHAT_TO_WATCH, explain_metric, explain_stage,
-    format_value, key_takeaway, state_label,
+    format_value, key_takeaway, state_label, takeaway_context,
 )
 from .metrics._inputs import indicator
 from .metrics.conditions import FUNDING_RATES, FUNDING_VOLUMES, OAS_IDS, RATE_IDS
@@ -202,7 +202,7 @@ def build_view_model(
             *recent.unusual_moves), recent=recent)
     takeaway = key_takeaway(metrics)
     module("key-takeaway", "overview", "核心结论",
-           (_text_card("takeaway", "当前市场压力摘要", "综合判断", takeaway),), summary_zh=takeaway)
+           (_text_card("takeaway", "当前市场压力摘要", takeaway, takeaway_context(metrics)),), summary_zh=takeaway)
     lpi = metrics.lpi
     factor_dates = lpi.headline.details.get("factor_observation_dates", {})
     latest_factors = {id: max(dates.values(), default=None) for id, dates in factor_dates.items()}

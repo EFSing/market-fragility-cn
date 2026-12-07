@@ -3,7 +3,7 @@ from datetime import timedelta
 
 import pytest
 
-from mfc.content.explainers import WHAT_TO_WATCH, explain_metric, explain_stage, key_takeaway
+from mfc.content.explainers import WHAT_TO_WATCH, explain_metric, explain_stage, key_takeaway, takeaway_context
 from mfc.metrics import MetricsInputs, evaluate_dashboard
 from mfc.metrics._inputs import indicator
 from mfc.metrics.stats import ELEVATED, NORMAL, STRESS, UNAVAILABLE, WATCH
@@ -37,10 +37,24 @@ def test_takeaway_suppresses_inference_when_lpi_is_stale(stamp):
     lpi = replace(metrics.lpi, headline=replace(metrics.lpi.headline, source_status=SourceStatus.STALE))
     summary = key_takeaway(replace(metrics, lpi=lpi))
     assert "流动性背景过期，暂不作背景研判" in summary
+    assert "流动性背景已过期，暂不作背景定调" in takeaway_context(replace(metrics, lpi=lpi))
     assert "暂无可评估项" in summary
     assert not any(word in summary for word in ("买入", "卖出", "一定上涨"))
     what, current = explain_stage(metrics.chain.stages[2])
     assert "准备金" in what and "无法判断" in current
+
+
+@pytest.mark.parametrize("score,state,confirmed,expected", [
+    (0, NORMAL, (), "当前暂无阶段确认，传导链处于正常状态。"),
+    (1, WATCH, (1,), "已确认 1/5 个阶段，综合传导链等级为观察。"),
+    (2, ELEVATED, (2,), "已确认 1/5 个阶段，综合传导链等级为升高。"),
+    (3, STRESS, (2, 4), "已确认 2/5 个阶段，综合传导链等级为压力。"),
+])
+def test_fragility_summary_explains_the_stage_count_without_state_index(stamp, score, state, confirmed, expected):
+    metric = indicator("fragility_chain", stamp.date(), SeriesPoint(stamp.date(), score, stamp),
+                       state=state, details={"confirmed_stages": confirmed})
+    assert explain_metric(metric)[1] == expected
+    assert "读数" not in explain_metric(metric)[1]
 
 
 def test_core_what_explanations_are_short_and_user_facing():

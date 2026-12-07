@@ -1,23 +1,1223 @@
-"""静态前端入口契约。视图模型由独立的采集和计算管线构建。"""
+"""静态中文浅色金融研报看板渲染器。读取 Phase 3A 的 view_model 输出独立 HTML。"""
 from html import escape
 from json import dumps
-from typing import Mapping
+from math import isfinite
+from typing import Any, Mapping
+
+from .assets import CSS, JS, PLOTLY_CDN_URL
+
+_STATE_ZH = {
+    "normal": "正常", "watch": "观察", "elevated": "升高", "stress": "压力",
+    "context": "参考", "unavailable": "不可用",
+    "quiet": "平静", "partial": "部分触发", "confirmed": "确认",
+}
+_STATE_TONE = {
+    "normal": "green", "watch": "yellow", "elevated": "orange", "stress": "red",
+    "context": "gray", "unavailable": "gray",
+    "quiet": "green", "partial": "yellow", "confirmed": "red",
+}
+_STAGE_TONE = {"confirmed": "red", "partial": "yellow", "quiet": "green", "unavailable": "gray"}
+_SIGNAL_TONE = {"on": "orange", "off": "green", "unavailable": "gray"}
+_LOCUS_ZH = {"broad": "全局紧张", "secured": "抵押挤压", "unsecured": "无抵押异常", "calm": "平静"}
+_FACTOR_ZH = {
+    "short_rate": "短端利率", "duration_supply": "久期供给",
+    "inverse_liquidity": "净流动性反向", "vix": "波动放大器",
+}
+_CHAIN_KEY_ZH = {
+    "stage_0": "阶段 0（背景）", "stage_1": "阶段 1（回购承压）", "stage_2": "阶段 2（准备金稀缺）",
+    "stage_3": "阶段 3（跨资产传导）", "stage_4": "阶段 4（放大器触发）",
+    "level": "传导链综合等级", "fsi": "资金压力指数（FSI）",
+}
+_TENOR_ZH = {"UST2Y": "2 年美债", "UST5Y": "5 年美债", "UST10Y": "10 年美债"}
+_SECTION_META = {
+    "overview": ("核心研判", "全局研判结论、五阶段传导链、资金压力指数与近期变化"),
+    "backdrop": ("第一层", "慢变量宏观流动性背景与历史条件尾部收益"),
+    "conditions": ("第二层", "美元融资压力三腿共振、准备金、回购、联储资产负债表、信用与利率"),
+    "crowding": ("第三层", "CFTC 期货仓位拥挤度、标普集中度与 AI 龙头广度"),
+    "amplifiers": ("第四层", "盘面风格、做市商 Gamma 放大器与去杠杆恢复确认信号"),
+    "liquidity-calendar": ("前瞻窗口", "未来 120 天附息国债结算、议息、缴税与季末节点"),
+    "data-health": ("数据透明", "全量官方及公开数据采集源的在线状态、鲜度与缓存降级明细"),
+}
+_OVERVIEW_ORDER = ("key-takeaway", "fragility-chain", "fsi", "recent-changes")
+_FUNDING_RATES = ("SOFR", "BGCR", "TGCRRATE", "OBFR", "EFFR")
+_FUNDING_VOLUMES = ("SOFRVOL", "BGCRVOL", "TGCRVOLUME", "OBFRVOL", "EFFRVOL")
+_BACKSTOP_IDS = ("RPONTSYD", "SWPT", "H41RESPPALGTRFNWW", "WLCFLPCL", "WLRRAFOIAL")
+_RECOVERY_VOTE_KEYS = {
+    "vix_inversion": "vix", "BTC_funding": "btc", "ETH_funding": "eth",
+    "ndx_cover": "ndx", "sector_correlation": "sectors",
+}
+
+
+def _e(value: Any) -> str:
+    return escape("" if value is None else str(value), quote=True)
+
+
+def _tone(color: str | None) -> str:
+    return color if color in {"green", "yellow", "orange", "red", "gray"} else "gray"
+
+
+def _is_num(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value)
+
+
+def _signed(value: Any, unit: str = "", digits: int = 2) -> str:
+    if not _is_num(value):
+        return "—"
+    num = 0.0 if abs(float(value)) < 1e-12 else float(value)
+    formatted = f"{num:+,.{digits}f}".rstrip("0").rstrip(".")
+    if formatted in {"+0", "-0"}:
+        formatted = "0"
+    return f"{formatted}{unit}"
+
+
+def _pct(value: Any, digits: int = 1) -> str:
+    if not _is_num(value):
+        return "—"
+    return f"{float(value) * 100:.{digits}f}%"
+
+
+def _fmt_iso_time(raw: str | None, suffix: str) -> str:
+    if not raw or not isinstance(raw, str):
+        return "—"
+    cleaned = raw.replace("T", " ")
+    for sep in ("+", "Z"):
+        if sep in cleaned[10:]:
+            cleaned = cleaned[:10] + cleaned[10:].split(sep, 1)[0]
+            break
+    if "." in cleaned:
+        cleaned = cleaned.split(".", 1)[0]
+    return f"{cleaned} {suffix}"
+
+
+def _fmt_amount_usd(value: Any) -> str:
+    if not _is_num(value):
+        return "—"
+    amount = float(value)
+    if abs(amount) >= 1e9:
+        return f"{amount / 1e9:,.1f} 十亿美元"
+    if abs(amount) >= 1e6:
+        return f"{amount / 1e6:,.1f} 百万美元"
+    return f"{amount:,.0f} 美元"
+
+
+def _badge(label: str, color: str) -> str:
+    return f'<span class="badge tone-{_tone(color)}">{_e(label)}</span>'
+
+
+def _explainer_block(what: str, current: str, color: str) -> str:
+    what_txt = what.strip() if isinstance(what, str) and what.strip() else "观察该指标相对历史区间的变化。"
+    cur_txt = current.strip() if isinstance(current, str) and current.strip() else "当前暂缺进一步研判说明。"
+    return (
+        f'<div class="explainer tone-{_tone(color)}">'
+        f'<p data-line="what"><span class="exp-tag exp-tag-what">看什么</span>'
+        f'<span class="exp-text">{_e(what_txt)}</span></p>'
+        f'<p data-line="current"><span class="exp-tag exp-tag-current">当前</span>'
+        f'<span class="exp-text">{_e(cur_txt)}</span></p>'
+        "</div>"
+    )
+
+
+def _card_facts(card: Mapping) -> list[str]:
+    cid = card.get("id", "")
+    details = card.get("details") or {}
+    facts: list[str] = []
+
+    if cid == "funding_price":
+        if _is_num(details.get("raw_bp")):
+            facts.append(f"最新原始利差 {_signed(details['raw_bp'], ' bp', 2)}")
+        last3 = details.get("last_three_bp")
+        if isinstance(last3, list) and last3:
+            seq = " / ".join(f"{float(x):.1f}" for x in last3 if _is_num(x))
+            if seq:
+                facts.append(f"近 3 日：{seq} bp")
+    elif cid in {"reserves_pressure", "tga_pressure"}:
+        if _is_num(details.get("change_1w_bn")):
+            facts.append(f"Δ1w {_signed(details['change_1w_bn'], ' 十亿美元', 1)}")
+        if _is_num(details.get("change_4w_bn")):
+            facts.append(f"Δ4w {_signed(details['change_4w_bn'], ' 十亿美元', 1)}")
+        if _is_num(details.get("weekly_pace_bn")):
+            facts.append(f"周均速率 {_signed(details['weekly_pace_bn'], ' 十亿/周', 1)}")
+    elif cid == "net_liquidity":
+        if _is_num(details.get("change_1w_bn")):
+            facts.append(f"Δ1w {_signed(details['change_1w_bn'], ' 十亿美元', 1)}")
+        if _is_num(details.get("change_4w_bn")):
+            facts.append(f"Δ4w {_signed(details['change_4w_bn'], ' 十亿美元', 1)}")
+        contrib = details.get("contributions_bn")
+        if isinstance(contrib, Mapping):
+            parts = []
+            for key, name in (("assets", "资产"), ("tga", "TGA"), ("on_rrp", "逆回购")):
+                if _is_num(contrib.get(key)):
+                    parts.append(f"{name} {_signed(contrib[key], '', 1)}")
+            if parts:
+                facts.append("周贡献（十亿）：" + " · ".join(parts))
+    elif cid == "RMP":
+        if _is_num(details.get("change_1w_bn")):
+            facts.append(f"本周变动 {_signed(details['change_1w_bn'], ' 十亿美元', 1)}")
+        if _is_num(details.get("weekly_pace_bn")):
+            facts.append(f"前期周均 {_signed(details['weekly_pace_bn'], ' 十亿/周', 2)}")
+        if _is_num(details.get("pace_difference_bn")):
+            facts.append(f"节奏差 {_signed(details['pace_difference_bn'], ' 十亿/周', 2)}")
+    elif cid == "NYFED_REPO":
+        if _is_num(details.get("seven_day_bn")):
+            facts.append(f"7 日累计 {float(details['seven_day_bn']):,.2f} 十亿美元")
+        if _is_num(details.get("nonzero_days")):
+            facts.append(f"近 7 日非零 {int(details['nonzero_days'])} 天")
+    elif cid in _FUNDING_RATES:
+        if _is_num(details.get("median_5_bp")):
+            facts.append(f"5 观测中位 {float(details['median_5_bp']):.2f} bp")
+        if _is_num(details.get("change_20_bp")):
+            facts.append(f"20 观测变动 {_signed(details['change_20_bp'], ' bp', 2)}")
+    elif cid == "repo_tail":
+        if _is_num(details.get("smoothed_bp")):
+            facts.append(f"5 日平滑 {float(details['smoothed_bp']):.2f} bp")
+    elif cid in _BACKSTOP_IDS:
+        if _is_num(details.get("four_week_change_bn")):
+            facts.append(f"4 周变动 {_signed(details['four_week_change_bn'], ' 十亿美元', 2)}")
+        if _is_num(details.get("seven_day_bn")):
+            facts.append(f"7 日累计 {float(details['seven_day_bn']):,.2f} 十亿美元")
+    elif cid == "basis_trade":
+        tenors = details.get("tenors")
+        if isinstance(tenors, list) and tenors:
+            facts.append("覆盖期限：" + " / ".join(_TENOR_ZH.get(t, t) for t in tenors))
+    elif cid in {"spy_top5", "spy_top10"}:
+        if _is_num(details.get("sample_count")):
+            cnt = int(details["sample_count"])
+            facts.append(f"历史样本累积中（{cnt}/60 天）" if details.get("insufficient_60_days") else f"已累积 {cnt} 个持仓日")
+    elif cid in {"ai_breadth_50", "ai_breadth_200"}:
+        if _is_num(details.get("above")) and _is_num(details.get("evaluable")):
+            facts.append(f"站上均线 {int(details['above'])} / {int(details['evaluable'])} 只")
+    elif cid in {"SMH_SPY", "SOXX_SPY"}:
+        if _is_num(details.get("return_60_pct")):
+            facts.append(f"60 日相对收益 {_signed(details['return_60_pct'], '%', 2)}")
+        if _is_num(details.get("ma_50")) and _is_num(details.get("ma_200")):
+            facts.append(f"50/200 日均线 {float(details['ma_50']):.3f} / {float(details['ma_200']):.3f}")
+    elif cid in {"RSP_SPY", "IWM_SPY", "QQQ_SPY"}:
+        if _is_num(details.get("return_20_pct")):
+            facts.append(f"20 日相对收益 {_signed(details['return_20_pct'], '%', 2)}")
+        if _is_num(details.get("return_20_percentile")):
+            facts.append(f"收益第 {float(details['return_20_percentile']):.1f} 分位")
+    elif cid == "SPY_VOLUME":
+        if "down_day" in details:
+            facts.append("当日下跌" if details["down_day"] else "当日未下跌")
+        if "down_on_high_volume" in details:
+            facts.append("下跌放量触发" if details["down_on_high_volume"] else "未触发下跌放量")
+    elif cid in {"GLD", "USO"}:
+        rets = details.get("returns_pct")
+        if isinstance(rets, Mapping):
+            items = [f"{k} 日 {_signed(rets.get(k), '%', 2)}" for k in ("1", "5", "20") if _is_num(rets.get(k))]
+            if items:
+                facts.append("区间收益：" + " · ".join(items))
+    elif cid in {"SPY_GEX", "QQQ_GEX"}:
+        if _is_num(details.get("contract_count")):
+            facts.append(f"合约数 {int(details['contract_count'])}")
+        if _is_num(details.get("expiry_count")):
+            facts.append(f"覆盖 {int(details['expiry_count'])} 个到期日")
+    elif cid == "ndx_cover":
+        if "turning" in details:
+            facts.append("仓位回补拐点已现" if details["turning"] else "仓位尚未拐头")
+    elif cid == "sector_correlation":
+        if _is_num(details.get("two_week")) and _is_num(details.get("one_month")):
+            facts.append(f"两周 {float(details['two_week']):.3f} · 一月 {float(details['one_month']):.3f}")
+    elif cid == "FSI":
+        if _is_num(details.get("usable_components")):
+            facts.append(f"有效分项 {int(details['usable_components'])} 项")
+        facts.append("警戒线：60 观察 · 80 升高 · 95 压力")
+    elif cid == "active_backstops":
+        if _is_num(details.get("evaluable")):
+            facts.append(f"可评估工具 {int(details['evaluable'])} 项")
+    elif _is_num(details.get("weekly_change")):
+        unit_txt = f" {card.get('unit')}" if card.get("unit") else ""
+        facts.append(f"一周变动 {_signed(details['weekly_change'], unit_txt, 2)}")
+
+    if _is_num(card.get("zscore")):
+        facts.append(f"标准分 z = {_signed(card['zscore'], '', 2)}")
+    return facts
+
+
+def _render_card(
+    card: Mapping, *, wide: bool = False, extra_class: str = "", display_override: str | None = None,
+    extra_tags: tuple[tuple[str, str], ...] = (), stale_override: bool = False,
+    summary_style: bool = False,
+) -> str:
+    source_status = str(card.get("source_status") or "live")
+    is_stale = stale_override or source_status == "stale"
+    color = "gray" if is_stale or source_status == "cached" else _tone(card.get("color"))
+    state = str(card.get("state") or "context")
+    state_zh = "过期" if is_stale else str(card.get("state_zh") or _STATE_ZH.get(state, "参考"))
+    display_val = display_override if display_override is not None else str(card.get("display_value") or "—")
+
+    tags_html = []
+    if card.get("mixed_cadence"):
+        tags_html.append('<span class="micro-tag is-warn">混频日度补充</span>')
+    for label, cls in extra_tags:
+        tags_html.append(f'<span class="micro-tag {cls}">{_e(label)}</span>')
+    tags_html.append(f'<span class="badge">{_e(state_zh)}</span>')
+
+    facts = _card_facts(card)
+    facts_html = (
+        '<div class="card-facts">' + "".join(f"<span>{_e(item)}</span>" for item in facts) + "</div>"
+        if facts else ""
+    )
+
+    pct_html = ""
+    if _is_num(card.get("percentile")):
+        pct_val = max(0.0, min(100.0, float(card["percentile"])))
+        pct_html = (
+            '<div class="pct-meter">'
+            f'<span>历史第 {pct_val:.1f} 分位</span>'
+            f'<div class="pct-track"><div class="pct-fill" style="width:{pct_val:.1f}%"></div></div>'
+            "</div>"
+        )
+
+    meta_parts = []
+    if card.get("observation_date"):
+        meta_parts.append(f"观测日 {card['observation_date']}")
+    if source_status == "cached":
+        meta_parts.append("来源：本地缓存回退")
+    elif is_stale:
+        meta_parts.append("鲜度不足，已灰显")
+    elif source_status == "unavailable":
+        meta_parts.append("数据暂不可用")
+    meta_html = (
+        '<div class="card-meta">' + "".join(f"<span>{_e(item)}</span>" for item in meta_parts) + "</div>"
+        if meta_parts else ""
+    )
+
+    exp = card.get("explanation") or {}
+    explainer_html = _explainer_block(exp.get("what", ""), exp.get("current", ""), color)
+    classes = ["metric-card", f"tone-{color}"]
+    if wide:
+        classes.append("wide")
+    if extra_class:
+        classes.append(extra_class)
+    val_cls = "card-value is-summary" if summary_style else "card-value"
+    stale_attr = ' data-stale="true"' if is_stale else ""
+    return (
+        f'<article class="{" ".join(classes)}" data-card-id="{_e(card.get("id", ""))}" '
+        f'data-source="{_e(source_status)}" data-state="{_e(state)}"{stale_attr}>'
+        '<div class="card-body">'
+        f'<div class="card-heading"><h4>{_e(card.get("name_zh", ""))}</h4>'
+        f'<div class="card-badges">{"".join(tags_html)}</div></div>'
+        f'<div class="{val_cls}">{_e(display_val)}</div>'
+        f"{facts_html}{pct_html}{meta_html}"
+        "</div>"
+        f"{explainer_html}"
+        "</article>"
+    )
+
+
+def _render_chart_panel(chart_id: str, charts: Mapping) -> str:
+    spec = charts.get(chart_id) or {}
+    title = spec.get("title") or chart_id
+    return (
+        f'<figure class="chart-panel">'
+        f'<figcaption class="chart-title"><span>{_e(title)}</span></figcaption>'
+        f'<div id="{_e(chart_id)}" class="plot" data-chart-id="{_e(chart_id)}"></div>'
+        "</figure>"
+    )
+
+
+def _render_charts_grid(chart_ids: list[str] | tuple[str, ...], charts: Mapping, *, single: bool = False) -> str:
+    if not chart_ids:
+        return ""
+    cls = "chart-grid is-single" if single or len(chart_ids) == 1 else "chart-grid"
+    return f'<div class="{cls}">' + "".join(_render_chart_panel(cid, charts) for cid in chart_ids) + "</div>"
+
+
+def _module_shell(mod_id: str, title: str, body: str, *, subtitle: str = "", extra_attrs: str = "") -> str:
+    sub_html = f'<p class="module-subtitle">{_e(subtitle)}</p>' if subtitle else ""
+    return (
+        f'<section class="module" id="{_e(mod_id)}"{extra_attrs}>'
+        f'<div class="module-head"><div><h3>{_e(title)}</h3>{sub_html}</div></div>'
+        f"{body}"
+        "</section>"
+    )
+
+
+def _render_key_takeaway(module: Mapping) -> str:
+    cards = module.get("cards") or ()
+    summary = (module.get("data") or {}).get("summary_zh") or ""
+    body_parts = []
+    for card in cards:
+        text = summary or card.get("explanation", {}).get("current") or card.get("display_value") or "—"
+        body_parts.append(
+            _render_card(
+                card, wide=True, extra_class="takeaway-card",
+                display_override=text, summary_style=True,
+                extra_tags=(("综合研判", "is-accent"),),
+            )
+        )
+    return _module_shell(module["id"], module["title_zh"], "".join(body_parts),
+                         subtitle="汇集宏观背景、美元融资三腿、五阶段传导链与去杠杆恢复证据的核心摘要")
+
+
+def _render_fragility_chain(module: Mapping) -> str:
+    cards = module.get("cards") or ()
+    data = module.get("data") or {}
+    stages = data.get("stages") or ()
+    events = data.get("events") or ()
+    state_known = data.get("state_known", True)
+
+    parts = []
+    if not state_known:
+        parts.append('<div class="info-strip is-warn">部分关键阶段观测不足，当前传导链等级为在可评估信号范围内的阶段性读数。</div>')
+    for card in cards:
+        confirmed = (card.get("details") or {}).get("confirmed_stages") or ()
+        disp = (f"{card.get('state_zh', '—')} · {len(confirmed)}/5 阶段确认"
+                if card.get("state") != "unavailable" else "暂不可用")
+        extra = () if state_known else (("存在未评估项", "is-warn"),)
+        parts.append(_render_card(card, wide=True, display_override=disp, extra_tags=extra))
+
+    stage_items = []
+    for st in stages:
+        status = str(st.get("status") or "unavailable")
+        tone = _STAGE_TONE.get(status, "gray")
+        hard_list = st.get("hard_triggers") or ()
+        hard_on = [h for h in hard_list if h.get("state") == "on"]
+        hard_tag = '<span class="micro-tag is-hard">硬触发</span>' if hard_on else ""
+        exp = st.get("explanation") or {}
+        signals_li = []
+        for sig in (*hard_list, *(st.get("signals") or ())):
+            is_hard = sig in hard_list
+            s_state = str(sig.get("state") or "unavailable")
+            s_tone = _SIGNAL_TONE.get(s_state, "gray")
+            prefix = "【硬触发】" if is_hard else ""
+            obs_str = f" · 观测日 {sig['observation_date']}" if sig.get("observation_date") else ""
+            signals_li.append(
+                f'<li class="tone-{s_tone}">'
+                f'<div class="sig-row"><span class="sig-name">{_e(prefix + str(sig.get("name_zh", "")))}</span>'
+                f'<span class="sig-state">{_e(sig.get("state_zh", _STATE_ZH.get(s_state, "—")))}</span></div>'
+                f'<div class="sig-reason">{_e(sig.get("reason", ""))}{_e(obs_str)}</div>'
+                "</li>"
+            )
+        detail_html = (
+            '<details class="stage-detail"><summary>子信号明细</summary>'
+            f'<ul class="stage-signals">{"".join(signals_li)}</ul></details>'
+            if signals_li else ""
+        )
+        stage_items.append(
+            f'<li class="stage-card tone-{tone}">'
+            '<div class="stage-main">'
+            f'<div class="stage-top"><span class="stage-idx">阶段 {int(st.get("index", 0))}</span>'
+            f'<span class="badge">{_e(st.get("status_zh", "—"))}</span></div>'
+            f'<div class="stage-name">{_e(st.get("name_zh", ""))}</div>'
+            f'<div class="stage-counts"><span>{int(st.get("on_count", 0))}/{int(st.get("evaluable_count", 0))} 项触发</span>{hard_tag}</div>'
+            "</div>"
+            f'{_explainer_block(exp.get("what", ""), exp.get("current", ""), tone)}'
+            f"{detail_html}"
+            "</li>"
+        )
+    if stage_items:
+        parts.append(f'<ol class="chain-steps">{"".join(stage_items)}</ol>')
+
+    if events:
+        rows = []
+        for ev in reversed(events):
+            changes = ev.get("changes") or {}
+            desc = "；".join(
+                f"{_CHAIN_KEY_ZH.get(k, k)}：{_STATE_ZH.get(v.get('from'), v.get('from', '—'))} → {_STATE_ZH.get(v.get('to'), v.get('to', '—'))}"
+                for k, v in changes.items() if isinstance(v, Mapping)
+            )
+            rows.append(
+                f'<tr><td data-label="记录日期">{_e(ev.get("date", "—"))}</td>'
+                f'<td data-label="变更内容">{_e(desc or "无变更记录")}</td></tr>'
+            )
+        log_body = (
+            '<div class="table-wrap"><table class="table"><thead><tr><th>记录日期</th><th>阶段与等级迁移</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>'
+        )
+    else:
+        log_body = '<p class="module-subtitle">暂无已记录的传导链历史阶段变更日志（持续运行生产构建后自动累积）。</p>'
+    parts.append(f'<details class="disclosure"><summary>传导链阶段变更日志（{len(events)} 条）</summary>{log_body}</details>')
+
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="按「背景 → 回购承压 → 准备金稀缺 → 跨资产传导 → 放大器触发」五步追踪压力演进")
+
+
+def _render_fsi(module: Mapping, charts: Mapping) -> str:
+    cards = module.get("cards") or ()
+    body = "".join(_render_card(c, wide=True) for c in cards) + _render_charts_grid(module.get("chart_ids") or (), charts)
+    return _module_shell(module["id"], module["title_zh"], body,
+                         subtitle="综合衡量回购利差、银行间融资与成交尾端离散程度，警戒阈值分别为 60 / 80 / 95")
+
+
+def _render_recent_changes(module: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    recent = (module.get("data") or {}).get("recent") or {}
+    transitions = recent.get("transitions") or ()
+    chain_msg = recent.get("chain_message") or "正在累积历史对比样本"
+    chain_snap = recent.get("chain_snapshot_date")
+    chain_changes = recent.get("chain_changes") or {}
+    comp_date = recent.get("comparison_date")
+
+    parts = []
+    if cards:
+        summary_card, unusual_cards = cards[0], cards[1:]
+        parts.append(_render_card(summary_card, wide=True))
+    else:
+        unusual_cards = []
+
+    # 5-10 天链条阶段对比提示
+    snap_label = f"（对比基准日：{chain_snap}）" if chain_snap else ""
+    change_tags = ""
+    if isinstance(chain_changes, Mapping) and chain_changes:
+        change_tags = " " + " ".join(
+            f'<span class="micro-tag is-warn">{_e(_CHAIN_KEY_ZH.get(k, k))}：'
+            f'{_e(_STATE_ZH.get(v[0], v[0]))} → {_e(_STATE_ZH.get(v[1], v[1]))}</span>'
+            for k, v in chain_changes.items() if isinstance(v, (list, tuple)) and len(v) == 2
+        )
+    parts.append(
+        f'<div class="info-strip" style="margin-top:12px">'
+        f'<span><strong>5–10 天传导链阶段对比：</strong>{_e(chain_msg)}{_e(snap_label)}</span>'
+        f'<div>{change_tags}</div></div>'
+    )
+
+    # 7 天前状态迁移表
+    comp_txt = f"（对比 {comp_date}）" if comp_date else ""
+    parts.append(f'<h4 class="sub-group-title">7 天前状态等级迁移{_e(comp_txt)}</h4>')
+    if transitions:
+        rows = []
+        for tr in transitions:
+            frm = str(tr.get("from_state") or "unavailable")
+            to = str(tr.get("to_state") or "unavailable")
+            prev_d = tr.get("previous_observation_date") or "—"
+            curr_d = tr.get("observation_date") or "—"
+            rows.append(
+                "<tr>"
+                f'<td data-label="指标">{_e(tr.get("name_zh", tr.get("id", "")))}<span class="identity">{_e(tr.get("id", ""))}</span></td>'
+                f'<td data-label="7 天前">{_badge(_STATE_ZH.get(frm, frm), _STATE_TONE.get(frm, "gray"))}</td>'
+                f'<td data-label="当前">{_badge(_STATE_ZH.get(to, to), _STATE_TONE.get(to, "gray"))}</td>'
+                f'<td data-label="观测日变化">{_e(prev_d)} → {_e(curr_d)}</td>'
+                f'<td data-label="依据">{_e(tr.get("reason", "—"))}</td>'
+                "</tr>"
+            )
+        parts.append(
+            '<div class="table-wrap"><table class="table">'
+            '<thead><tr><th>指标名称</th><th>7 天前状态</th><th>当前状态</th><th>观测日变化</th><th>判断依据</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>'
+        )
+    else:
+        parts.append('<p class="module-subtitle">过去 7 天内未监测到核心指标状态等级迁移。</p>')
+
+    # 1 周显著异动卡
+    if unusual_cards:
+        parts.append(f'<h4 class="sub-group-title">1 周显著异动指标（|z| ≥ 1.5，共 {len(unusual_cards)} 项）</h4>')
+        cols = "grid grid-2" if len(unusual_cards) == 2 else "grid grid-3" if len(unusual_cards) == 3 else "grid"
+        parts.append(f'<div class="{cols}">' + "".join(_render_card(c) for c in unusual_cards) + "</div>")
+
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="自动对照 7 天前状态快照，捕捉状态跃迁与 1 周标准分绝对值超过 1.5 的显著波动")
+
+
+def _render_lpi(module: Mapping, charts: Mapping) -> str:
+    cards = module.get("cards") or ()
+    data = module.get("data") or {}
+    stale = bool(data.get("stale"))
+    common_week = data.get("common_as_of_week") or "—"
+    factor_dates = data.get("factor_observation_dates") or {}
+    band_zh = data.get("band_zh") or "不可用"
+
+    parts = []
+    if stale:
+        parts.append('<div class="info-strip is-warn">流动性压力指数（LPI）底层共同观测周已超过鲜度门槛，整卡已灰显，暂不作宏观背景研判。</div>')
+    for card in cards:
+        tags = (("过期 · 暂不研判", "is-warn"),) if stale else ((f"共同观测周 {common_week}", "is-accent"), (f"分档：{band_zh}", ""))
+        parts.append(_render_card(card, wide=True, extra_tags=tags, stale_override=stale))
+
+    if isinstance(factor_dates, Mapping) and factor_dates:
+        f_items = [
+            f'<div class="factor-date-item"><span>{_e(_FACTOR_ZH.get(k, k))}</span>'
+            f'<strong>{_e(v or "暂无观测")}</strong></div>'
+            for k, v in factor_dates.items()
+        ]
+        parts.append(f'<div class="factor-dates">{"".join(f_items)}</div>')
+
+    parts.append(_render_charts_grid(module.get("chart_ids") or (), charts))
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle=f"四因子周频合成宏观背景指数（当前共同观测周：{common_week}）")
+
+
+def _render_tail_returns(module: Mapping) -> str:
+    cards = module.get("cards") or ()
+    data = module.get("data") or {}
+    table = data.get("table") or ()
+    open_attr = "" if data.get("collapsed", True) else " open"
+
+    parts = ["".join(_render_card(c, wide=True) for c in cards)]
+    if table:
+        rows = []
+        for row in table:
+            med = _signed(row.get("median_return_percent"), "%", 2) if _is_num(row.get("median_return_percent")) else "—"
+            dd5 = _pct(row.get("drawdown_over_5_percent_frequency"))
+            dd10 = _pct(row.get("drawdown_over_10_percent_frequency"))
+            rows.append(
+                "<tr>"
+                f'<td data-label="LPI 分档"><strong>{_e(row.get("band_zh", "—"))}</strong></td>'
+                f'<td data-label="持有窗口" class="num">{int(row.get("horizon_weeks", 0))} 周</td>'
+                f'<td data-label="历史样本数" class="num">{int(row.get("sample_count", 0))}</td>'
+                f'<td data-label="标普中位收益" class="num">{_e(med)}</td>'
+                f'<td data-label="回撤超 5% 频率" class="num">{_e(dd5)}</td>'
+                f'<td data-label="回撤超 10% 频率" class="num">{_e(dd10)}</td>'
+                "</tr>"
+            )
+        tbl = (
+            '<div class="table-wrap"><table class="table">'
+            '<thead><tr><th>LPI 压力分档</th><th class="num">观察窗口</th><th class="num">历史样本</th>'
+            '<th class="num">标普中位收益</th><th class="num">回撤超 5% 频率</th><th class="num">回撤超 10% 频率</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>'
+        )
+    else:
+        tbl = '<p class="module-subtitle">暂无可展示的历史条件收益统计样本。</p>'
+    parts.append(f'<details class="disclosure"{open_attr}><summary>查看历史条件尾部收益统计表（按 LPI 压力分档）</summary>{tbl}</details>')
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="仅作历史统计分布参考，用于理解不同宏观流动性压力分档下美股随后收益与回撤特征")
+
+
+def _render_funding_pressure(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    data = module.get("data") or {}
+    active_count = int(data.get("active_count", 0))
+    incomplete = bool(data.get("incomplete_data"))
+    tx_zh = data.get("transmission_zh") or "财政部账户吸收资金，可能使银行准备金减少，并推高隔夜融资相对准备金的成本。"
+    by_id = {c.get("id"): c for c in cards}
+
+    parts = []
+    if incomplete:
+        parts.append('<div class="info-strip is-warn">检测到部分融资腿上游观测缺失，其余两条腿及整页保持独立运行与有效展示。</div>')
+
+    headline = by_id.get("funding_resonance")
+    if headline:
+        extra = (("部分腿缺失", "is-warn"),) if incomplete else (("三腿共振监测", "is-accent"),)
+        parts.append(_render_card(headline, wide=True, display_override=f"{active_count}/3 条腿触发", extra_tags=extra))
+
+    # 3 节点因果传导链视觉条
+    tx_nodes = (
+        ("tga_pressure", "财政部 TGA 抽水", "发债与缴税推高 TGA"),
+        ("reserves_pressure", "银行准备金变薄", "准备金跌向稀缺边界"),
+        ("funding_price", "隔夜融资升破 IORB", "剔除日历噪声后持续偏紧"),
+    )
+    tx_parts = []
+    for idx, (cid, label, sub) in enumerate(tx_nodes):
+        card = by_id.get(cid) or {}
+        tone = "gray" if card.get("source_status") in {"cached", "stale", "unavailable"} else _tone(card.get("color"))
+        st_lbl = card.get("leg_status_zh") or card.get("state_zh") or "—"
+        tx_parts.append(
+            f'<div class="tx-node tone-{tone}">'
+            '<span class="tx-dot"></span>'
+            f'<div style="min-width:0;flex:1"><div class="tx-title">{_e(label)}</div>'
+            f'<div class="tx-sub">{_e(sub)} · {_e(st_lbl)}</div></div>'
+            "</div>"
+        )
+        if idx < 2:
+            tx_parts.append('<div class="tx-arrow" aria-hidden="true">→</div>')
+    parts.append(f'<div class="transmission-bar" aria-label="美元融资压力因果传导链">{"".join(tx_parts)}</div>')
+
+    # 3 张策略腿卡片
+    legs = [by_id[cid] for cid in ("funding_price", "reserves_pressure", "tga_pressure") if cid in by_id]
+    other = [c for c in cards if c.get("id") not in {"funding_resonance", "funding_price", "reserves_pressure", "tga_pressure"}]
+    if legs:
+        parts.append('<div class="grid grid-3">' + "".join(_render_card(c) for c in legs) + "</div>")
+    if other:
+        parts.append('<div class="grid" style="margin-top:12px">' + "".join(_render_card(c) for c in other) + "</div>")
+
+    # 共享 3M / 6M / 1Y / 3Y 分段切换按钮 + 3 张垂直对齐联动 Plotly 图
+    range_buttons = "".join(
+        f'<button type="button" data-range="{key}" aria-pressed="{"true" if key == "6M" else "false"}">{key}</button>'
+        for key in ("3M", "6M", "1Y", "3Y")
+    )
+    parts.append(
+        '<div class="toolbar">'
+        '<div><span class="toolbar-label">三腿共享时间轴联动视图</span>'
+        '<span class="toolbar-hint">切换窗口或在任一图表拖拽缩放，三张图表自动同步对齐</span></div>'
+        f'<div class="segmented" role="group" aria-label="三腿图表时间范围">{range_buttons}</div>'
+        "</div>"
+    )
+    chart_ids = module.get("chart_ids") or ()
+    parts.append('<div class="funding-stack">' + "".join(_render_chart_panel(cid, charts) for cid in chart_ids) + "</div>")
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle=tx_zh, extra_attrs=' data-funding-range="6M"')
+
+
+def _render_split_single(module: Mapping, charts: Mapping, subtitle: str) -> str:
+    cards = module.get("cards") or ()
+    chart_ids = module.get("chart_ids") or ()
+    left = "".join(_render_card(c, wide=True) for c in cards)
+    right = "".join(_render_chart_panel(cid, charts) for cid in chart_ids)
+    body = f'<div class="split-layout"><div>{left}</div><div>{right}</div></div>'
+    return _module_shell(module["id"], module["title_zh"], body, subtitle=subtitle)
+
+
+def _render_funding_locus(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    by_id = {c.get("id"): c for c in cards}
+    locus = (module.get("data") or {}).get("locus")
+
+    # 1. 核心研判置顶（4 卡）
+    core_html = []
+    if "funding_locus" in by_id:
+        c = by_id["funding_locus"]
+        disp = _LOCUS_ZH.get(locus, c.get("reason") or c.get("display_value") or "—")
+        core_html.append(_render_card(c, display_override=disp))
+    for cid in ("secured_median", "repo_tail", "active_backstops"):
+        if cid in by_id:
+            core_html.append(_render_card(by_id[cid]))
+
+    parts = ['<div class="grid">' + "".join(core_html) + "</div>"]
+    parts.append(_render_charts_grid(module.get("chart_ids") or (), charts))
+
+    # 2. 分组明细
+    used = {"funding_locus", "secured_median", "repo_tail", "active_backstops"}
+    for title, ids, secondary in (
+        ("五类隔夜融资利率减准备金利率（IORB）", _FUNDING_RATES, False),
+        ("五类隔夜融资市场成交量", _FUNDING_VOLUMES, True),
+        ("官方流动性兜底工具明细", _BACKSTOP_IDS, False),
+    ):
+        group = [by_id[cid] for cid in ids if cid in by_id]
+        used.update(ids)
+        if group:
+            cls = "sub-group-title is-secondary" if secondary else "sub-group-title"
+            parts.append(f'<h4 class="{cls}">{_e(title)}</h4>')
+            parts.append('<div class="grid grid-5">' + "".join(_render_card(c) for c in group) + "</div>")
+
+    remaining = [c for c in cards if c.get("id") not in used]
+    if remaining:
+        parts.append('<div class="grid" style="margin-top:12px">' + "".join(_render_card(c) for c in remaining) + "</div>")
+
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="区分有担保回购挤压与无抵押银行间融资紧张，并跟踪联储常备兜底工具使用强度")
+
+
+def _render_balance_sheet(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    by_id = {c.get("id"): c for c in cards}
+    top = [by_id[cid] for cid in ("net_liquidity", "RMP") if cid in by_id]
+    rest = [c for c in cards if c.get("id") not in {"net_liquidity", "RMP"}]
+    chart_ids = list(module.get("chart_ids") or ())
+
+    parts = []
+    if top:
+        parts.append('<div class="grid grid-2">' + "".join(_render_card(c, wide=True) for c in top) + "</div>")
+    if len(chart_ids) >= 2:
+        parts.append(_render_charts_grid(chart_ids[:2], charts))
+        if len(chart_ids) > 2:
+            parts.append(_render_charts_grid(chart_ids[2:], charts, single=len(chart_ids) == 3))
+    else:
+        parts.append(_render_charts_grid(chart_ids, charts))
+    if rest:
+        parts.append('<h4 class="sub-group-title is-secondary">联储资产与负债分项余额</h4>')
+        parts.append('<div class="grid grid-3">' + "".join(_render_card(c) for c in rest) + "</div>")
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="跟踪联储总资产、TGA 与 ON RRP 共同决定的净流动性及短期国库券持有节奏")
+
+
+def _render_credit(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    oas_set = set((module.get("data") or {}).get("oas_ids") or ())
+    core = [c for c in cards if c.get("id") not in oas_set]
+    oas = [c for c in cards if c.get("id") in oas_set]
+    chart_ids = list(module.get("chart_ids") or ())
+
+    parts = []
+    if core:
+        parts.append('<h4 class="sub-group-title">信用分化与金融条件指数</h4>')
+        parts.append('<div class="grid">' + "".join(_render_card(c) for c in core) + "</div>")
+    if len(chart_ids) >= 2:
+        parts.append(_render_charts_grid(chart_ids[:2], charts))
+        if len(chart_ids) > 2:
+            parts.append(_render_charts_grid(chart_ids[2:], charts, single=len(chart_ids) == 3))
+    else:
+        parts.append(_render_charts_grid(chart_ids, charts))
+    if oas:
+        parts.append('<h4 class="sub-group-title is-secondary">各信用评级期权调整利差（OAS）明细</h4>')
+        parts.append('<div class="grid">' + "".join(_render_card(c) for c in oas) + "</div>")
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="监测信用债利差分层扩张、短端商业票据压力及联储综合金融条件")
+
+
+def _render_rates(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    ref_ids = {"DGS10_VOL", "DGS2_VOL", "DTWEXBGS", "TASACBW027SBOG"}
+    primary = [c for c in cards if c.get("id") not in ref_ids]
+    secondary = [c for c in cards if c.get("id") in ref_ids]
+    parts = []
+    if primary:
+        parts.append('<h4 class="sub-group-title">美债曲线、实际利率与期限溢价</h4>')
+        parts.append('<div class="grid">' + "".join(_render_card(c) for c in primary) + "</div>")
+    parts.append(_render_charts_grid(module.get("chart_ids") or (), charts))
+    if secondary:
+        parts.append('<h4 class="sub-group-title is-secondary">利率实现波动、广义美元与商行持债</h4>')
+        parts.append('<div class="grid">' + "".join(_render_card(c) for c in secondary) + "</div>")
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="衡量收益率曲线斜率、实际利率压力、期限溢价及汇率/银行部门外部传导")
+
+
+def _render_cftc(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    basis = [c for c in cards if c.get("id") == "basis_trade"]
+    positions = [c for c in cards if c.get("id") != "basis_trade"]
+    parts = []
+    if basis:
+        parts.append("".join(_render_card(c, wide=True) for c in basis))
+    parts.append(_render_charts_grid(module.get("chart_ids") or (), charts))
+    if positions:
+        parts.append('<h4 class="sub-group-title is-secondary">CFTC 期货分品种净持仓明细（14 组）</h4>')
+        parts.append('<div class="grid">' + "".join(_render_card(c) for c in positions) + "</div>")
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="通过 CFTC 周度持仓识别美债基差交易与股指、商品的极端拥挤度")
+
+
+def _render_spy_concentration(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    data = module.get("data") or {}
+    label = data.get("sample_label_zh") or ""
+    count = int(data.get("sample_count") or 0)
+    pct = min(100.0, count / 60.0 * 100.0) if count >= 0 else 0.0
+    parts = []
+    if label:
+        parts.append(
+            '<div class="info-strip is-accent">'
+            f'<span><strong>持仓历史样本进度：</strong>{_e(label)}</span>'
+            f'<div class="pct-meter" style="min-width:160px"><div class="pct-track">'
+            f'<div class="pct-fill" style="width:{pct:.1f}%;background:var(--accent)"></div></div>'
+            f'<span>{min(count, 60)}/60</span></div></div>'
+        )
+    parts.append('<div class="grid grid-2">' + "".join(_render_card(c) for c in cards) + "</div>")
+    parts.append(_render_charts_grid(module.get("chart_ids") or (), charts, single=True))
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="基于 SSGA 标普 500 ETF（SPY）每日官方持仓追踪头部权重集中风险")
+
+
+def _render_ai_breadth(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    note = (module.get("data") or {}).get("note_zh") or ""
+    parts = []
+    if note:
+        parts.append(f'<div class="info-strip is-warn">方法提示：{_e(note)}</div>')
+    parts.append('<div class="grid">' + "".join(_render_card(c) for c in cards) + "</div>")
+
+    boards = []
+    for cid, title in (("ai_breadth_50", "50 日均线成分股状态"), ("ai_breadth_200", "200 日均线成分股状态")):
+        card = next((c for c in cards if c.get("id") == cid), None)
+        members = (card.get("details") or {}).get("members") if card else None
+        if isinstance(members, list) and members:
+            above_n = sum(1 for item in members if isinstance(item, (list, tuple)) and len(item) >= 2 and item[1])
+            chips = "".join(
+                f'<span class="member-chip {"is-above" if ok else "is-below"}">'
+                f'{"✓" if ok else "✕"} {_e(sym)}</span>'
+                for sym, ok in members
+            )
+            boards.append(
+                '<div class="member-board">'
+                f'<div class="member-board-head"><span>{_e(title)}</span>'
+                f'<span class="micro-tag is-accent">{above_n}/{len(members)} 站上</span></div>'
+                f'<div class="member-list">{chips}</div></div>'
+            )
+    if boards:
+        parts.append(f'<div class="member-boards">{"".join(boards)}</div>')
+    parts.append(_render_charts_grid(module.get("chart_ids") or (), charts, single=True))
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="监测 19 只核心 AI 产业链龙头股均线广度及半导体 ETF 相对标普强弱")
+
+
+def _render_market_tape(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    parts = ['<div class="grid grid-3">' + "".join(_render_card(c) for c in cards) + "</div>"]
+    parts.append(_render_charts_grid(module.get("chart_ids") or (), charts, single=True))
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="等权/小盘/纳指相对强弱、SPY 下跌放量监测以及黄金、原油跨资产佐证")
+
+
+def _render_dealer_gex(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    cached_map = (module.get("data") or {}).get("cached") or {}
+    any_cached = any(bool(v) for v in cached_map.values()) if isinstance(cached_map, Mapping) else False
+    parts = []
+    if any_cached:
+        parts.append('<div class="info-strip is-warn">部分期权链使用本地缓存回退估值，对应卡片与柱状图已呈灰态并标明「缓存」。</div>')
+    card_html = []
+    for c in cards:
+        sym = str(c.get("id", "")).split("_", 1)[0]
+        is_cached = c.get("source_status") == "cached" or bool(cached_map.get(sym))
+        tags = (("缓存估值", "is-warn"),) if is_cached else ()
+        card_html.append(_render_card(c, extra_tags=tags))
+    parts.append('<div class="grid grid-2">' + "".join(card_html) + "</div>")
+    parts.append(_render_charts_grid(module.get("chart_ids") or (), charts))
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="估算做市商净 Gamma 敞口（正值抑波、负值放大价格波动），仅作放大背景、不计入恢复计数")
+
+
+def _render_recovery(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    data = module.get("data") or {}
+    confirmed = int(data.get("confirmed") or 0)
+    evaluable = int(data.get("evaluable") or 0)
+    votes = data.get("votes") or {}
+    rule = data.get("counting_rule_zh") or "只计可评估的五项信号，做市商 Gamma 敞口仅作放大背景、不计入恢复计数。"
+
+    headline = next((c for c in cards if c.get("id") == "recovery"), None)
+    vote_cards = [c for c in cards if c.get("id") != "recovery"]
+    parts = [
+        '<div class="summary-band">'
+        f'<div class="summary-count">去杠杆出清确认进度：{confirmed} / {evaluable} 项可评估信号</div>'
+        f'<span class="micro-tag is-accent">{_e(rule)}</span>'
+        "</div>"
+    ]
+    if headline:
+        disp = f"{confirmed}/{evaluable} 项已确认" if evaluable else "暂无可评估项"
+        parts.append(_render_card(headline, wide=True, display_override=disp))
+    if vote_cards:
+        rendered_votes = []
+        for c in vote_cards:
+            vkey = _RECOVERY_VOTE_KEYS.get(c.get("id", ""))
+            voted = votes.get(vkey) if vkey else None
+            tag = (("✓ 投票确认", "is-accent"),) if voted is True else (("○ 暂未确认", ""),) if voted is False else ()
+            rendered_votes.append(_render_card(c, extra_tags=tag))
+        parts.append('<div class="grid grid-5" style="margin-top:12px">' + "".join(rendered_votes) + "</div>")
+    parts.append(_render_charts_grid(module.get("chart_ids") or (), charts))
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="评估 VIX 倒挂、主流加密永续负费率、纳指杠杆空头回补与跨板块相关性是否共振出清")
+
+
+def _render_liquidity_calendar(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    data = module.get("data") or {}
+    starts = data.get("starts") or "—"
+    ends = data.get("ends") or "—"
+    events = list(data.get("events") or ())
+
+    counts = {
+        "all": len(events),
+        "announced": sum(1 for ev in events if ev.get("status") == "announced"),
+        "scheduled": sum(1 for ev in events if ev.get("status") == "scheduled"),
+        "estimated": sum(1 for ev in events if ev.get("status") == "estimated"),
+    }
+    parts = ["".join(_render_card(c, wide=True, extra_tags=((f"窗口 {starts} 至 {ends}", "is-accent"),)) for c in cards)]
+    parts.append(_render_charts_grid(module.get("chart_ids") or (), charts, single=True))
+
+    filter_buttons = "".join(
+        f'<button type="button" data-calendar-filter="{key}" aria-pressed="{"true" if key == "all" else "false"}">'
+        f'{label}（{counts[key]}）</button>'
+        for key, label in (("all", "全部"), ("announced", "已公告"), ("scheduled", "已排期"), ("estimated", "估算"))
+    )
+    parts.append(
+        '<div class="toolbar">'
+        '<div><span class="toolbar-label">事件明细表</span>'
+        '<span class="toolbar-hint">季末与季度再融资结算按双倍权重提示</span></div>'
+        f'<div class="segmented" role="group" aria-label="按事件状态筛选">{filter_buttons}</div>'
+        "</div>"
+    )
+
+    rows = []
+    for ev in events:
+        st = str(ev.get("status") or "estimated")
+        st_zh = str(ev.get("status_zh") or {"announced": "已公告", "scheduled": "已排期", "estimated": "估算"}.get(st, st))
+        st_tone = {"announced": "green", "scheduled": "yellow", "estimated": "gray"}.get(st, "gray")
+        weight = int(ev.get("weight") or 1)
+        weight_html = (
+            '<span class="micro-tag is-warn">2× 双倍权重</span>' if weight >= 2
+            else '<span class="micro-tag">1× 常规</span>'
+        )
+        amt = _fmt_amount_usd(ev.get("amount_usd"))
+        rows.append(
+            f'<tr data-event="{_e(st)}">'
+            f'<td data-label="事件日期"><strong>{_e(ev.get("event_date", "—"))}</strong></td>'
+            f'<td data-label="事件名称">{_e(ev.get("name_zh", "—"))}</td>'
+            f'<td data-label="状态">{_badge(st_zh, st_tone)}</td>'
+            f'<td data-label="权重">{weight_html}</td>'
+            f'<td data-label="发行规模" class="num">{_e(amt)}</td>'
+            f'<td data-label="来源与依据">{_e(ev.get("reason", "—"))}</td>'
+            "</tr>"
+        )
+    empty_hidden = " hidden" if rows else ""
+    parts.append(
+        '<div class="table-wrap"><table class="table" id="calendar-events">'
+        '<thead><tr><th>事件日期</th><th>事件名称</th><th>状态</th><th>权重</th>'
+        '<th class="num">规模</th><th>来源与依据</th></tr></thead>'
+        f'<tbody>{"".join(rows)}'
+        f'<tr id="calendar-empty-row"{empty_hidden}><td colspan="6" class="empty-row">当前筛选条件下暂无流动性事件</td></tr>'
+        "</tbody></table></div>"
+    )
+    return _module_shell(module["id"], module["title_zh"], "".join(parts),
+                         subtitle="提前识别未来 120 天内财政发债结算、缴税、FOMC 决议与月末/季末的资金抽水密集周")
+
+
+def _render_generic_module(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    cols = "grid grid-2" if len(cards) == 2 else "grid grid-3" if len(cards) == 3 else "grid"
+    body = (f'<div class="{cols}">' + "".join(_render_card(c) for c in cards) + "</div>" if cards else "")
+    body += _render_charts_grid(module.get("chart_ids") or (), charts)
+    return _module_shell(module["id"], module["title_zh"], body)
+
+
+def _render_module(module: Mapping, charts: Mapping) -> str:
+    mid = module.get("id", "")
+    if mid == "key-takeaway":
+        return _render_key_takeaway(module)
+    if mid == "fragility-chain":
+        return _render_fragility_chain(module)
+    if mid == "fsi":
+        return _render_fsi(module, charts)
+    if mid == "recent-changes":
+        return _render_recent_changes(module)
+    if mid == "lpi":
+        return _render_lpi(module, charts)
+    if mid == "tail-returns":
+        return _render_tail_returns(module)
+    if mid == "funding-pressure":
+        return _render_funding_pressure(module, charts)
+    if mid == "reserves-gdp":
+        return _render_split_single(module, charts, "银行准备金相对名义 GDP 的 156 周历史位置")
+    if mid == "nyfed-repo":
+        return _render_split_single(module, charts, "纽约联储常备回购操作单日与 7 日接纳强度")
+    if mid == "funding-locus":
+        return _render_funding_locus(module, charts)
+    if mid == "balance-sheet":
+        return _render_balance_sheet(module, charts)
+    if mid == "credit":
+        return _render_credit(module, charts)
+    if mid == "rates":
+        return _render_rates(module, charts)
+    if mid == "cftc-positioning":
+        return _render_cftc(module, charts)
+    if mid == "spy-concentration":
+        return _render_spy_concentration(module, charts)
+    if mid == "ai-breadth":
+        return _render_ai_breadth(module, charts)
+    if mid == "market-tape":
+        return _render_market_tape(module, charts)
+    if mid == "dealer-gex":
+        return _render_dealer_gex(module, charts)
+    if mid == "recovery":
+        return _render_recovery(module, charts)
+    if mid == "liquidity-calendar":
+        return _render_liquidity_calendar(module, charts)
+    return _render_generic_module(module, charts)
+
+
+def _render_health_section(health: Mapping) -> str:
+    summary = health.get("summary") or {}
+    rows_data = list(health.get("rows") or ())
+    total = int(health.get("total") or len(rows_data))
+    live_n = int(summary.get("live") or 0)
+    cached_n = int(summary.get("cached") or 0)
+    stale_n = int(summary.get("stale") or 0)
+    unavail_n = int(summary.get("unavailable") or 0)
+    issue_n = stale_n + unavail_n
+    nonlive_n = cached_n + issue_n
+
+    stats_html = (
+        '<div class="health-stats">'
+        f'<div class="health-stat tone-gray"><div class="health-stat-label">监控数据源总数</div><div class="health-stat-val">{total}</div></div>'
+        f'<div class="health-stat tone-green"><div class="health-stat-label">在线最新</div><div class="health-stat-val">{live_n}</div></div>'
+        f'<div class="health-stat tone-yellow"><div class="health-stat-label">缓存回退</div><div class="health-stat-val">{cached_n}</div></div>'
+        f'<div class="health-stat tone-red"><div class="health-stat-label">过期或不可用</div><div class="health-stat-val">{issue_n}</div></div>'
+        "</div>"
+    )
+
+    filters = "".join(
+        f'<button type="button" data-health-filter="{key}" aria-pressed="{"true" if key == "all" else "false"}">'
+        f'{label}（{cnt}）</button>'
+        for key, label, cnt in (("all", "全部", total), ("nonlive", "异常与缓存", nonlive_n), ("live", "仅在线", live_n))
+    )
+    toolbar = (
+        '<div class="toolbar">'
+        f'<div><span class="toolbar-label">采集源鲜度与健康明细</span>'
+        f'<span class="toolbar-hint">当前显示 <strong id="health-visible-count">{total}</strong> 项</span></div>'
+        f'<div class="segmented" role="group" aria-label="按健康状态筛选数据源">{filters}</div>'
+        "</div>"
+    )
+
+    rows_html = []
+    for row in rows_data:
+        status = str(row.get("status") or "unavailable")
+        status_zh = str(row.get("status_zh") or {"live": "在线", "cached": "缓存", "stale": "过期", "unavailable": "不可用"}.get(status, "未知"))
+        color = _tone(row.get("color"))
+        delay = row.get("delay_days")
+        delay_txt = f"{int(delay)} 天" if _is_num(delay) else "—"
+        issue_txt = row.get("issue_zh") or ("正常" if status == "live" else "—")
+        rows_html.append(
+            f'<tr data-health-status="{_e(status)}">'
+            f'<td data-label="数据来源"><strong>{_e(row.get("name_zh", row.get("id", "")))}</strong>'
+            f'<span class="identity">{_e(row.get("id", ""))}</span></td>'
+            f'<td data-label="状态">{_badge(status_zh, color)}</td>'
+            f'<td data-label="最新观测日">{_e(row.get("observation_date") or "—")}</td>'
+            f'<td data-label="延迟天数" class="num">{_e(delay_txt)}</td>'
+            f'<td data-label="状态说明">{_e(issue_txt)}</td>'
+            "</tr>"
+        )
+    empty_hidden = " hidden" if rows_html else ""
+    table_html = (
+        '<div class="table-wrap"><table class="table" id="health-table">'
+        '<thead><tr><th>数据来源</th><th>状态</th><th>最新观测日</th><th class="num">延迟</th><th>状态说明</th></tr></thead>'
+        f'<tbody>{"".join(rows_html)}'
+        f'<tr id="health-empty-row"{empty_hidden}><td colspan="5" class="empty-row">当前筛选条件下暂无数据来源记录</td></tr>'
+        "</tbody></table></div>"
+    )
+    return _module_shell("data-health-panel", "数据采集源健康与鲜度表", stats_html + toolbar + table_html,
+                         subtitle="实时透明披露每一路官方与公开接口的鲜度状态，发生缓存回退或延迟时一目了然")
+
+
+def _hero_kpis(modules: list[Mapping]) -> str:
+    by_id = {m.get("id"): m for m in modules}
+    items = []
+
+    chain_mod = by_id.get("fragility-chain")
+    if chain_mod and chain_mod.get("cards"):
+        c = chain_mod["cards"][0]
+        confirmed = (c.get("details") or {}).get("confirmed_stages") or ()
+        items.append(("五阶段传导链", f"{c.get('state_zh', '—')}", f"{len(confirmed)}/5 阶段确认", _tone(c.get("color"))))
+
+    fsi_mod = by_id.get("fsi")
+    if fsi_mod and fsi_mod.get("cards"):
+        c = fsi_mod["cards"][0]
+        items.append(("资金压力指数（FSI）", str(c.get("display_value") or "—"), f"状态：{c.get('state_zh', '—')}", _tone(c.get("color"))))
+
+    fund_mod = by_id.get("funding-pressure")
+    if fund_mod and fund_mod.get("cards"):
+        c = fund_mod["cards"][0]
+        cnt = int((fund_mod.get("data") or {}).get("active_count") or 0)
+        items.append(("美元融资三腿共振", f"{cnt}/3 触发", f"状态：{c.get('state_zh', '—')}", _tone(c.get("color"))))
+
+    if not items:
+        return ""
+    cards_html = "".join(
+        f'<div class="hero-kpi tone-{tone}">'
+        f'<div class="hero-kpi-label">{_e(label)}</div>'
+        f'<div class="hero-kpi-value">{_e(val)}</div>'
+        f'<div class="hero-kpi-foot"><span>{_e(foot)}</span></div>'
+        "</div>"
+        for label, val, foot, tone in items
+    )
+    return f'<div class="hero-kpis" aria-label="核心指标速览">{cards_html}</div>'
 
 
 def render_dashboard_html(view_model: Mapping) -> str:
-    """把同一 JSON 模型嵌入中文 HTML，供前端通过 mfc-view-model 读取。"""
-    title = escape(str(view_model["title_zh"]))
-    summary = next((module["data"]["summary_zh"] for module in view_model["modules"]
-                    if module["id"] == "key-takeaway"), "")
+    """把同一 JSON 模型嵌入浅色中文研报 HTML，供前端通过 mfc-view-model 读取。"""
+    title_raw = str(view_model.get("title_zh") or "美股与美元流动性脆弱性看板")
+    title = _e(title_raw)
+    mode = str(view_model.get("mode") or "live")
+    mode_label = str(view_model.get("mode_label_zh") or ("离线演练数据" if mode == "fixture" else "公开来源数据"))
+    disclaimer = str(view_model.get("disclaimer_zh") or "")
+    as_of = str(view_model.get("as_of") or "—")
+    built_at = view_model.get("built_at") or {}
+    beijing_time = _fmt_iso_time(built_at.get("beijing"), "北京时间")
+    utc_time = _fmt_iso_time(built_at.get("utc"), "UTC")
+
+    sections = list(view_model.get("sections") or ())
+    modules = list(view_model.get("modules") or ())
+    charts = view_model.get("charts") or {}
+    health = view_model.get("health") or {}
+    h_sum = health.get("summary") or {}
+    live_n = int(h_sum.get("live") or 0)
+    cached_n = int(h_sum.get("cached") or 0)
+    issue_n = int(h_sum.get("stale") or 0) + int(h_sum.get("unavailable") or 0)
+
+    health_pill_tone = "orange" if issue_n > 0 else "yellow" if cached_n > 0 else "green"
+    health_pill_text = f"在线 {live_n} · 缓存 {cached_n} · 异常 {issue_n}"
+
+    # 导航链接
+    nav_html = "".join(
+        f'<a href="#{_e(sec["id"])}">{_e(sec["title_zh"])}</a>'
+        for sec in sections
+    )
+
+    # 章节内容
+    by_section: dict[str, list[Mapping]] = {}
+    for mod in modules:
+        by_section.setdefault(str(mod.get("section") or "overview"), []).append(mod)
+
+    section_blocks = []
+    seen_sections: set[str] = set()
+    for sec in sections:
+        sid = str(sec["id"])
+        seen_sections.add(sid)
+        stitle = str(sec["title_zh"])
+        tag, desc = _SECTION_META.get(sid, ("章节", ""))
+        if sid == "data-health":
+            inner = _render_health_section(health)
+        else:
+            sec_mods = list(by_section.get(sid, ()))
+            if sid == "overview":
+                rank = {mid: i for i, mid in enumerate(_OVERVIEW_ORDER)}
+                sec_mods.sort(key=lambda m: rank.get(m.get("id"), 99))
+            inner = "".join(_render_module(m, charts) for m in sec_mods)
+        if inner:
+            section_blocks.append(
+                f'<section class="zone" id="{_e(sid)}" data-nav-section="{_e(sid)}">'
+                '<div class="zone-header">'
+                f'<div class="zone-title-wrap"><span class="zone-tag">{_e(tag)}</span><h2>{_e(stitle)}</h2></div>'
+                f'<p class="zone-desc">{_e(desc)}</p>'
+                "</div>"
+                f"{inner}"
+                "</section>"
+            )
+
+    # 兜底渲染未声明在 sections 中的模块（兼容自定义/精简 view_model）
+    for sid, sec_mods in by_section.items():
+        if sid not in seen_sections:
+            inner = "".join(_render_module(m, charts) for m in sec_mods)
+            section_blocks.append(f'<section class="zone" id="{_e(sid)}">{inner}</section>')
+
+    fixture_banner = (
+        '<div class="fixture-banner">当前页面由离线演练数据（Fixture）生成，用于界面验收与规则演示，不代表当日真实市场行情。</div>'
+        if mode == "fixture" else ""
+    )
+    mode_cls = "mode-chip is-fixture" if mode == "fixture" else "mode-chip"
+
     payload = dumps(view_model, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    # JSON script 中的尖括号不能终止标签，即使上游异常含 HTML。
+    # JSON script 中的尖括号与 & 严格转义，防止提前闭合标签或注入 DOM。
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
     return (
-        '<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{title}</title></head><body>"
-        f'<main id="dashboard"><h1>{title}</h1><p>{escape(view_model["mode_label_zh"])}</p>'
-        f'<p>{escape(summary)}</p><p>{escape(view_model["disclaimer_zh"])}</p></main>'
-        f'<script id="mfc-view-model" type="application/json">{payload}</script>'
-        "</body></html>\n"
+        '<!doctype html>\n'
+        '<html lang="zh-CN">\n'
+        "<head>\n"
+        '<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
+        '<meta name="color-scheme" content="light">\n'
+        '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\'%3E%3Crect x=\'5\' y=\'5\' width=\'14\' height=\'14\' rx=\'2.5\' transform=\'rotate(45 12 12)\' fill=\'%23f0fdfa\' stroke=\'%230f766e\' stroke-width=\'2.5\'/%3E%3C/svg%3E">\n'
+        f"<title>{title}</title>\n"
+        f"<style>{CSS}</style>\n"
+        f'<script defer src="{PLOTLY_CDN_URL}"></script>\n'
+        "</head>\n"
+        "<body>\n"
+        '<header class="site-header">'
+        '<div class="wrap">'
+        f'<a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"></span><span>{title}</span></a>'
+        f'<nav class="nav" aria-label="章节导航">{nav_html}</nav>'
+        f'<a class="health-pill tone-{health_pill_tone}" href="#data-health" title="查看数据健康明细">'
+        f'<span class="health-dot" aria-hidden="true"></span><span>{_e(health_pill_text)}</span></a>'
+        "</div>"
+        "</header>\n"
+        '<section class="hero" id="top">'
+        '<div class="wrap hero-grid">'
+        '<div class="hero-text">'
+        '<div class="hero-eyebrow">'
+        '<span class="eyebrow-label">宏观流动性与市场脆弱性监测</span>'
+        f'<span class="{mode_cls}">{_e(mode_label)}</span>'
+        "</div>"
+        f"<h1>{title}</h1>"
+        '<div class="build-meta">'
+        f'<span>观测基准日 <strong>{_e(as_of)}</strong></span>'
+        f'<span>构建时间 <strong>{_e(beijing_time)}</strong></span>'
+        f'<span>世界时 <strong>{_e(utc_time)}</strong></span>'
+        "</div>"
+        f"{fixture_banner}"
+        "</div>"
+        f"{_hero_kpis(modules)}"
+        "</div>"
+        "</section>\n"
+        f'<main id="dashboard" class="wrap">{"".join(section_blocks)}</main>\n'
+        "<footer>"
+        '<div class="wrap">'
+        f"<p><strong>免责声明：</strong>{_e(disclaimer)}</p>"
+        "<p><strong>公开数据来源：</strong>美联储（H.4.1 周报、政策利率与 FOMC 日程）、纽约联储、圣路易斯联储（FRED）、"
+        "美国财政部（DTS 与国债拍卖）、美国商品期货交易委员会（CFTC）、芝加哥期权交易所（CBOE）、"
+        "道富环球投资（SSGA）、雅虎财经及主流加密衍生品公开资金费率接口。</p>"
+        "</div>"
+        "</footer>\n"
+        f'<script id="mfc-view-model" type="application/json">{payload}</script>\n'
+        f"<script>{JS}</script>\n"
+        "</body>\n"
+        "</html>\n"
     )

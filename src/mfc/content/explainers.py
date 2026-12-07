@@ -114,6 +114,12 @@ def _current(metric):
         return f"缓存读数为 {value}，以卡片所示观测日为准。"
     if metric.state == UNAVAILABLE or metric.value is None:
         return "当前缺少有效读数或足够历史，暂不判断压力。"
+    if metric.id == "fragility_chain":
+        confirmed = len(metric.details.get("confirmed_stages", ()))
+        state = metric.state.label_zh
+        if not confirmed:
+            return f"当前暂无阶段确认，传导链处于{state}状态。"
+        return f"已确认 {confirmed}/5 个阶段，综合传导链等级为{state}。"
     if metric.id == "FSI" and metric.state in {NORMAL, WATCH, ELEVATED, STRESS}:
         if metric.state == NORMAL:
             return f"读数 {value}，低于 60 的观察线。"
@@ -187,3 +193,9 @@ def key_takeaway(metrics) -> str:
     recovery = metrics.recovery
     parts.append(f"恢复信号 {recovery.confirmed}/{recovery.evaluable} 项确认" if recovery.evaluable else "恢复信号暂无可评估项")
     return "，".join(parts) + "。"
+
+
+def takeaway_context(metrics) -> str:
+    if metrics.lpi.stale:
+        return "流动性背景已过期，暂不作背景定调，本摘要仅用于监测已确认的压力。"
+    return "这组证据用于监测压力如何累积和传导，不能据此预测市场方向。"

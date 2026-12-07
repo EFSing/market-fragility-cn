@@ -167,6 +167,7 @@ def test_html_escapes_embedded_untrusted_diagnostic_and_title():
     model = {"title_zh": injected, "mode_label_zh": "离线", "disclaimer_zh": "声明",
              "diagnostic": injected, "modules": []}
     rendered = render_dashboard_html(model)
-    assert "<img" not in rendered and rendered.count("</script>") == 1
+    assert "<img" not in rendered and injected not in rendered
+    assert rendered.count("</script>") == 3
     assert loads(re.search(r'<script id="mfc-view-model" type="application/json">(.*?)</script>',
                            rendered).group(1)) == model
