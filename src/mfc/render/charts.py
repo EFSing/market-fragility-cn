@@ -86,7 +86,7 @@ def _layout(
     x_axis = {
         **tickaxis,
         "title": {"text": x_label, "standoff": 10, "font": {"color": "#475569", "size": 11}},
-        "type": axis, "nticks": 6, "fixedrange": axis == "category",
+        "type": axis, "nticks": 6, "fixedrange": True,
     }
     if axis == "date":
         x_axis.update(tickformatstops=_DATE_TICK_STOPS, hoverformat="%Y年%m月%d日")
@@ -100,7 +100,7 @@ def _layout(
     margin = {"l": 74 if align_left else 66, "r": 30, "t": 34, "b": 48}
     resolved_hovermode = hovermode or ("x unified" if axis == "date" else "closest")
     return {
-        "height": height, "autosize": True, "margin": margin,
+        "height": height, "autosize": False, "dragmode": False, "margin": margin,
         "font": {"family": _FONT_FAMILY, "color": "#1e293b", "size": 11},
         "paper_bgcolor": "rgba(0,0,0,0)", "plot_bgcolor": "#ffffff",
         "showlegend": True,
@@ -266,7 +266,7 @@ def build_charts(metrics, inputs) -> dict[str, Chart]:
         add(prefix, title, raw((id,), names), CATALOG[id].display_unit, range_=limit(730))
     heat = [row for row in metrics.positions.values() if row.available and row.percentile is not None]
     chart = _chart("cftc-heat", "CFTC 期货净持仓历史分位热力条", [], "分位", axis="category",
-                   x_label="点击或使用 ◀/▶ 查看各品种历史分位", height=205)
+                   x_label="点击或使用 ◀/▶ 查看各品种历史分位", height=220)
     if heat:
         chart.data.append({
             "type": "heatmap", "name": "净持仓分位", "meta": {"unit": "分位"},

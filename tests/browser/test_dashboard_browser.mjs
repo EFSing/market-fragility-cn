@@ -401,7 +401,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.deepEqual(pageErrors, [], `桌面端交互后存在 pageerror: ${pageErrors.join('; ')}`);
     await context.close();
 
-    // 2. 移动端 390x844 验收与截图（含图表读数条与双语标题，零溢出）
+    // 2. 移动端 390x844 验收、双 Bug 强回归门禁与 v3 截图
     const mobile = await openDashboard(browser, server.url, { width: 390, height: 844 });
     assert.deepEqual(mobile.pageErrors, [], `移动端存在 pageerror: ${mobile.pageErrors.join('; ')}`);
     assert.deepEqual(mobile.consoleErrors, [], `移动端存在 console.error: ${mobile.consoleErrors.join('; ')}`);
@@ -416,21 +416,234 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     });
     assert.ok(mobileExplainerOk, '移动端首张卡片常驻 2 行白话或英文副标未正常显示');
 
-    // 移动端步进 1 格并滚至 FSI 模块截图（390x844 清晰展示双语标题 + 卡片 + 图表读数条 + ◀/▶/最新）
+    // 门禁 1（Bug 1 回归）：反复模拟 iOS 上下滚动 + window resize（地址栏显隐），断言图表绝不被压扁且图例无滚动条
+    for (const scrollY of [360, 1100, 2300, 3600, 2100, 900, 0]) {
+      await mobile.page.evaluate((y) => {
+        window.scrollTo({ top: y, left: 0, behavior: 'instant' });
+        window.dispatchEvent(new Event('resize'));
+      }, scrollY);
+      await mobile.page.waitForTimeout(60);
+    }
+    await mobile.page.evaluate(() => {
+      for (let i = 0; i < 6; i += 1) {
+        window.dispatchEvent(new Event('resize'));
+      }
+    });
+    await mobile.page.waitForTimeout(250);
+
+    const mobileHeightAudit = await mobile.page.evaluate(() => {
+      const coreIds = ['fsi-history', 'fsi-comparison', 'lpi-history', 'funding-price-chart'];
+      const allIds = Array.from(document.querySelectorAll('.plot[data-chart-id]')).map((el) => el.dataset.chartId);
+      const inspectChart = (id) => {
+        const el = document.getElementById(id);
+        const containerRect = el ? el.getBoundingClientRect() : null;
+        const plotAreaEl = el?.querySelector('.cartesianlayer .subplot .plot')
+          || el?.querySelector('.cartesianlayer .plot')
+          || el?.querySelector('.cartesianlayer .xy')
+          || el?.querySelector('.nsewdrag');
+        const plotRect = plotAreaEl ? plotAreaEl.getBoundingClientRect() : null;
+        const nsewEl = el?.querySelector('.nsewdrag');
+        const nsewRect = nsewEl ? nsewEl.getBoundingClientRect() : null;
+        const sb = el?.querySelector('.legend .scrollbar');
+        const sbRect = sb ? sb.getBoundingClientRect() : null;
+        const sbStyle = sb ? getComputedStyle(sb) : null;
+        const hasVisibleScrollbar = Boolean(
+          sb && sbRect && (sbRect.width > 0.5 && sbRect.height > 0.5)
+          && sbStyle?.display !== 'none' && sbStyle?.visibility !== 'hidden'
+        );
+        const touchAction = nsewEl ? getComputedStyle(nsewEl).touchAction : '';
+        const cursor = nsewEl ? getComputedStyle(nsewEl).cursor : '';
+        return {
+          id,
+          containerHeight: containerRect ? Math.round(containerRect.height) : 0,
+          plotAreaHeight: Math.round(Math.max(plotRect?.height || 0, nsewRect?.height || 0)),
+          layoutSizeH: Math.round(el?._fullLayout?._size?.h || 0),
+          hasVisibleScrollbar,
+          touchAction,
+          cursor,
+          dragmode: el?.layout?.dragmode,
+          xFixedRange: el?.layout?.xaxis?.fixedrange,
+          yFixedRange: el?.layout?.yaxis?.fixedrange,
+        };
+      };
+      return {
+        core: coreIds.map(inspectChart),
+        all: allIds.map(inspectChart),
+      };
+    });
+
+    for (const item of mobileHeightAudit.core) {
+      assert.ok(
+        item.containerHeight >= 220,
+        `移动端 ${item.id} 容器高度压扁 (<220px): ${JSON.stringify(item)}`
+      );
+      assert.ok(
+        item.plotAreaHeight >= 110 && item.layoutSizeH >= 110,
+        `移动端 ${item.id} 绘图区高度压扁 (<110px): ${JSON.stringify(item)}`
+      );
+      assert.equal(
+        item.hasVisibleScrollbar,
+        false,
+        `移动端 ${item.id} 图例出现溢出滚动条: ${JSON.stringify(item)}`
+      );
+      assert.equal(item.touchAction, 'pan-y', `移动端 ${item.id} 未设置 touch-action: pan-y: ${item.touchAction}`);
+      assert.equal(item.cursor, 'pointer', `移动端 ${item.id} 未设置 pointer 光标: ${item.cursor}`);
+      assert.equal(item.dragmode, false, `移动端 ${item.id} dragmode 未关闭`);
+      assert.equal(item.xFixedRange, true, `移动端 ${item.id} xaxis.fixedrange 未锁定`);
+      assert.equal(item.yFixedRange, true, `移动端 ${item.id} yaxis.fixedrange 未锁定`);
+    }
+    // 全站 37 张图同样零压扁、零图例滚动条
+    for (const item of mobileHeightAudit.all) {
+      assert.ok(item.containerHeight >= 220, `移动端全站巡检 ${item.id} 容器高度异常: ${JSON.stringify(item)}`);
+      assert.ok(item.plotAreaHeight >= 110, `移动端全站巡检 ${item.id} 绘图区高度异常: ${JSON.stringify(item)}`);
+      assert.equal(item.hasVisibleScrollbar, false, `移动端全站巡检 ${item.id} 存在图例滚动条: ${JSON.stringify(item)}`);
+    }
+
+    // 移动端步进 1 格并截取 v3 手机端 FSI + 利差双图验证截图（390x844）
     await mobile.page.click('[data-inspector-for="fsi-history"] [data-step="-1"]');
     await assertNoHorizontalOverflow(mobile.page, '移动端步进后 390x844');
     await mobile.page.evaluate(() => {
-      const el = document.getElementById('fsi');
-      if (el) {
-        const y = el.getBoundingClientRect().top + window.scrollY - 102;
-        window.scrollTo(0, Math.max(0, y));
+      const panel = document.querySelector('[data-chart-panel="fsi-history"]');
+      const header = document.querySelector('.site-header');
+      if (panel) {
+        const headerH = header ? Math.ceil(header.getBoundingClientRect().height) : 96;
+        const y = panel.getBoundingClientRect().top + window.scrollY - headerH - 8;
+        window.scrollTo({ top: Math.max(0, y), left: 0, behavior: 'instant' });
       }
     });
+    await mobile.page.waitForTimeout(200);
+    await mobile.page.screenshot({ path: path.join(SCREENSHOT_DIR, 'preview-v3-mobile-fsi.png'), fullPage: false });
+
+    // 门禁 2（Bug 2 回归）：在 lpi-history 上模拟水平/斜向拖拽，断言 xaxis.range 不变形且无 .zoomlayer .zoombox
+    await mobile.page.evaluate(() => {
+      const panel = document.querySelector('[data-chart-panel="lpi-history"]');
+      const header = document.querySelector('.site-header');
+      if (panel) {
+        const headerH = header ? Math.ceil(header.getBoundingClientRect().height) : 96;
+        const y = panel.getBoundingClientRect().top + window.scrollY - headerH - 8;
+        window.scrollTo({ top: Math.max(0, y), left: 0, behavior: 'instant' });
+      }
+    });
+    await mobile.page.waitForTimeout(200);
+
+    const lpiBeforeDrag = await mobile.page.evaluate(() => {
+      const plot = document.getElementById('lpi-history');
+      const insp = document.querySelector('[data-inspector-for="lpi-history"]');
+      const r = plot?.layout?.xaxis?.range || [];
+      return {
+        range: r.map((v) => String(v).slice(0, 10)),
+        pinnedX: insp?.dataset.pinnedX || '',
+      };
+    });
+    assert.equal(lpiBeforeDrag.range.length, 2, `LPI 缺少初始 xaxis.range: ${JSON.stringify(lpiBeforeDrag)}`);
+
+    const lpiBox = await mobile.page.locator('#lpi-history .nsewdrag').boundingBox();
+    assert.ok(lpiBox && lpiBox.width > 120 && lpiBox.height >= 110, `LPI 绘图区尺寸异常: ${JSON.stringify(lpiBox)}`);
+    await mobile.page.mouse.move(lpiBox.x + lpiBox.width * 0.30, lpiBox.y + lpiBox.height * 0.42);
+    await mobile.page.mouse.down();
+    await mobile.page.mouse.move(lpiBox.x + lpiBox.width * 0.70, lpiBox.y + lpiBox.height * 0.62, { steps: 10 });
+    const zoomBoxDuringDrag = await mobile.page.locator('#lpi-history .zoomlayer .zoombox').count();
+    await mobile.page.mouse.up();
+    await mobile.page.waitForTimeout(200);
+
+    const lpiAfterDrag = await mobile.page.evaluate(() => {
+      const plot = document.getElementById('lpi-history');
+      const insp = document.querySelector('[data-inspector-for="lpi-history"]');
+      const r = plot?.layout?.xaxis?.range || [];
+      return {
+        range: r.map((v) => String(v).slice(0, 10)),
+        pinnedX: insp?.dataset.pinnedX || '',
+        zoomBoxes: document.querySelectorAll('#lpi-history .zoomlayer .zoombox').length,
+      };
+    });
+    assert.equal(zoomBoxDuringDrag, 0, 'LPI 拖拽过程中出现了灰色框选缩放框 .zoombox');
+    assert.equal(lpiAfterDrag.zoomBoxes, 0, 'LPI 拖拽结束后残留 .zoombox');
+    assert.deepEqual(
+      lpiAfterDrag.range,
+      lpiBeforeDrag.range,
+      `LPI 拖拽后 xaxis.range 发生缩放变形: ${JSON.stringify(lpiAfterDrag.range)} vs ${JSON.stringify(lpiBeforeDrag.range)}`
+    );
+    assert.equal(
+      lpiAfterDrag.pinnedX,
+      lpiBeforeDrag.pinnedX,
+      `LPI 拖拽误触发了锁定日期变更: ${lpiAfterDrag.pinnedX} vs ${lpiBeforeDrag.pinnedX}`
+    );
+
+    // 移开鼠标指针避免 hover 提示框遮挡曲线，再截取 v3 手机端拖拽测试后的 LPI 视图（390x844）
+    await mobile.page.mouse.move(8, 8);
+    await mobile.page.waitForTimeout(120);
+    await mobile.page.screenshot({ path: path.join(SCREENSHOT_DIR, 'preview-v3-mobile-lpi.png'), fullPage: false });
+
+    // 验证移动端轻点锁定（click-to-pin）与「最新」复位仍然灵敏可用
+    await mobile.page.mouse.click(lpiBox.x + lpiBox.width * 0.45, lpiBox.y + lpiBox.height * 0.48);
+    const lpiAfterTap = await mobile.page.evaluate(() =>
+      document.querySelector('[data-inspector-for="lpi-history"]')?.dataset.pinnedX || ''
+    );
+    assert.ok(lpiAfterTap < lpiBeforeDrag.pinnedX, `移动端轻点 LPI 图表未锁定历史日期: ${lpiAfterTap} vs ${lpiBeforeDrag.pinnedX}`);
+    await mobile.page.click('[data-inspector-for="lpi-history"] [data-step="latest"]');
+    const lpiReset = await mobile.page.evaluate(() =>
+      document.querySelector('[data-inspector-for="lpi-history"]')?.dataset.pinnedX || ''
+    );
+    assert.equal(lpiReset, lpiBeforeDrag.pinnedX, '移动端点击「最新」未恢复最新日');
+
+    // 验证移动端三腿时间窗口切换（3M/1Y/6M）与三腿步进同步
+    await mobile.page.click('#funding-pressure [data-range="3M"]');
+    await mobile.page.waitForFunction(() => document.getElementById('funding-pressure')?.dataset.fundingRange === '3M');
+    const mobile3MRanges = await mobile.page.evaluate((ids) =>
+      ids.map((id) => (document.getElementById(id)?.layout?.xaxis?.range || []).map((v) => String(v).slice(0, 10))),
+      fundingIds
+    );
+    for (const r of mobile3MRanges) {
+      assert.deepEqual(r, expectedRanges['3M'], `移动端切换 3M 未同步: ${JSON.stringify(mobile3MRanges)}`);
+    }
+    await mobile.page.click('#funding-pressure [data-range="6M"]');
+    await mobile.page.waitForFunction(() => document.getElementById('funding-pressure')?.dataset.fundingRange === '6M');
+    await mobile.page.click('[data-inspector-for="funding-reserves-chart"] [data-step="-1"]');
+    const mobileSyncDates = await mobile.page.evaluate((ids) =>
+      ids.map((id) => document.querySelector(`[data-inspector-for="${id}"]`)?.dataset.pinnedX || ''),
+      fundingIds
+    );
+    assert.equal(mobileSyncDates[0], mobileSyncDates[1], `移动端三腿步进价格与准备金未同步: ${JSON.stringify(mobileSyncDates)}`);
+    assert.equal(mobileSyncDates[2], mobileSyncDates[1], `移动端三腿步进 TGA 与准备金未同步: ${JSON.stringify(mobileSyncDates)}`);
+
+    // 验证横竖屏宽度切换（390 -> 844 -> 390）后 ResizeObserver 正确重算宽度且高度不变
+    await mobile.page.setViewportSize({ width: 844, height: 390 });
     await mobile.page.waitForTimeout(300);
-    await mobile.page.screenshot({ path: path.join(SCREENSHOT_DIR, 'preview-v2-mobile.png'), fullPage: false });
+    const landscapeMetrics = await mobile.page.evaluate(() => {
+      const fsi = document.getElementById('fsi-history');
+      const price = document.getElementById('funding-price-chart');
+      return {
+        fsiW: Math.round(fsi?._fullLayout?.width || 0),
+        fsiH: Math.round(fsi?._fullLayout?.height || 0),
+        priceW: Math.round(price?._fullLayout?.width || 0),
+        priceH: Math.round(price?._fullLayout?.height || 0),
+      };
+    });
+    assert.ok(landscapeMetrics.priceW > 600, `横屏切宽后单列图宽度未自适应: ${JSON.stringify(landscapeMetrics)}`);
+    assert.equal(landscapeMetrics.priceH, 238, `横屏切宽后三腿图高度异常变化: ${JSON.stringify(landscapeMetrics)}`);
+    assert.equal(landscapeMetrics.fsiH, 270, `横屏切宽后 FSI 高度异常变化: ${JSON.stringify(landscapeMetrics)}`);
+    await mobile.page.setViewportSize({ width: 390, height: 844 });
+    await mobile.page.waitForTimeout(300);
+    const portraitAgain = await mobile.page.evaluate(() => {
+      const fsi = document.getElementById('fsi-history');
+      const price = document.getElementById('funding-price-chart');
+      return {
+        fsiW: Math.round(fsi?._fullLayout?.width || 0),
+        fsiH: Math.round(fsi?._fullLayout?.height || 0),
+        priceW: Math.round(price?._fullLayout?.width || 0),
+        priceH: Math.round(price?._fullLayout?.height || 0),
+      };
+    });
+    assert.ok(portraitAgain.priceW >= 300 && portraitAgain.priceW <= 360, `切回竖屏后单列图宽度未收敛: ${JSON.stringify(portraitAgain)}`);
+    assert.equal(portraitAgain.priceH, 238, `切回竖屏后三腿图高度异常变化: ${JSON.stringify(portraitAgain)}`);
+    assert.ok(portraitAgain.fsiW >= 300 && portraitAgain.fsiW <= 360, `切回竖屏后 FSI 宽度未收敛: ${JSON.stringify(portraitAgain)}`);
+    assert.equal(portraitAgain.fsiH, 270, `切回竖屏后 FSI 高度异常变化: ${JSON.stringify(portraitAgain)}`);
+    await assertNoHorizontalOverflow(mobile.page, '移动端横竖屏切换回 390x844');
+
+    assert.deepEqual(mobile.pageErrors, [], `移动端交互后存在 pageerror: ${mobile.pageErrors.join('; ')}`);
     await mobile.context.close();
 
-    console.log('PASS test_dashboard_browser.mjs (107 bilingual cards, 37 chart inspectors, click-to-pin + ◀/▶/最新 + 3-leg sync + desktop/mobile 0 overflow, 3 v2 screenshots saved)');
+    console.log('PASS test_dashboard_browser.mjs (107 bilingual cards, 37 chart inspectors, mobile resize+scroll height lock + no drag-zoom + click-to-pin + ◀/▶/最新 + 3-leg sync + 0 overflow, v3 mobile screenshots saved)');
   } finally {
     await browser.close();
     await server.close();

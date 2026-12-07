@@ -1077,8 +1077,15 @@ main { padding-bottom: 56px; }
 .plot {
   width: 100%;
   max-width: 100%;
-  min-height: 88px;
+  min-height: 220px;
   min-width: 0;
+  touch-action: pan-y !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.plot.plot-empty {
+  min-height: auto;
+  height: auto !important;
 }
 .plot-empty {
   padding: 32px 14px;
@@ -1091,6 +1098,17 @@ main { padding-bottom: 56px; }
 }
 .js-plotly-plot, .js-plotly-plot .plotly, .js-plotly-plot .svg-container {
   max-width: 100% !important;
+}
+.js-plotly-plot,
+.js-plotly-plot .plotly,
+.js-plotly-plot .svg-container,
+.js-plotly-plot .main-svg,
+.js-plotly-plot .draglayer,
+.js-plotly-plot .nsewdrag {
+  touch-action: pan-y !important;
+}
+.js-plotly-plot .nsewdrag {
+  cursor: pointer !important;
 }
 
 /* LPI 因子观测日铭牌 */
@@ -1466,7 +1484,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return '#dc2626';
   };
 
-  const buildChartState = (id, spec, panelEl) => {
+  const buildChartState = (id, spec, panelEl, targetEl) => {
     if (!spec || !Array.isArray(spec.data) || spec.data.length === 0) return null;
     const layout = spec.layout || {};
     const axisType = (layout.xaxis && layout.xaxis.type) || 'date';
@@ -1476,6 +1494,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     const isStackedBar = layout.barmode === 'relative' && traces.every((t) => t.type === 'bar');
     const useOverlay = !isHeatmap && !isStackedBar;
     const baseShapes = clone(Array.isArray(layout.shapes) ? layout.shapes : []);
+    const rawAttrHeight = targetEl ? Number(targetEl.dataset.chartHeight) : NaN;
+    const fixedHeight = Number.isFinite(rawAttrHeight) && rawAttrHeight > 0
+      ? rawAttrHeight
+      : (Number.isFinite(Number(layout.height)) && Number(layout.height) > 0 ? Number(layout.height) : 270);
+    const legendCount = layout.showlegend === false
+      ? 0
+      : traces.filter((t) => t && t.showlegend !== false).length;
+    const desktopMargin = clone(layout.margin || { l: 66, r: 30, t: 34, b: 48 });
+    const desktopXAxis = layout.xaxis || {};
+    const desktopYAxis = layout.yaxis || {};
+    const desktopLegend = layout.legend || {};
     let xList = [];
 
     if (isHeatmap) {
@@ -1554,6 +1583,27 @@ document.addEventListener('DOMContentLoaded', async () => {
       overlayIndex: traces.length,
       currentIndex: xList.length - 1,
       panelEl,
+      targetEl,
+      fixedHeight,
+      lastWidth: 0,
+      legendCount,
+      desktopMargin,
+      desktopX: {
+        tickangle: desktopXAxis.tickangle !== undefined ? desktopXAxis.tickangle : 'auto',
+        nticks: desktopXAxis.nticks !== undefined ? desktopXAxis.nticks : 6,
+        automargin: desktopXAxis.automargin !== undefined ? desktopXAxis.automargin : true,
+        tickfontSize: (desktopXAxis.tickfont && desktopXAxis.tickfont.size) || 10.5,
+        titleStandoff: (desktopXAxis.title && desktopXAxis.title.standoff) || 10,
+      },
+      desktopY: {
+        tickfontSize: (desktopYAxis.tickfont && desktopYAxis.tickfont.size) || 10.5,
+        titleStandoff: (desktopYAxis.title && desktopYAxis.title.standoff) || 8,
+      },
+      desktopLegend: {
+        y: desktopLegend.y !== undefined ? desktopLegend.y : 1.05,
+        yanchor: desktopLegend.yanchor || 'bottom',
+        fontSize: (desktopLegend.font && desktopLegend.font.size) || 10.5,
+      },
       inspectorEl,
       readoutEl: inspectorEl ? inspectorEl.querySelector('[data-inspector-readout]') : null,
       prevBtn: inspectorEl ? inspectorEl.querySelector('[data-step="-1"]') : null,
@@ -1814,7 +1864,115 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const showEmpty = (target, text) => {
     target.classList.add('plot-empty');
+    target.style.height = '';
     target.textContent = text;
+  };
+
+  const NARROW_WIDTH = 520;
+
+  const getResponsiveConfig = (state, width) => {
+    if (width >= NARROW_WIDTH) {
+      return {
+        isNarrow: false,
+        margin: clone(state.desktopMargin),
+        xTickAngle: state.desktopX.tickangle,
+        xNTicks: state.desktopX.nticks,
+        xAutomargin: state.desktopX.automargin,
+        xTickFontSize: state.desktopX.tickfontSize,
+        xTitleStandoff: state.desktopX.titleStandoff,
+        yTickFontSize: state.desktopY.tickfontSize,
+        yTitleStandoff: state.desktopY.titleStandoff,
+        legendY: state.desktopLegend.y,
+        legendYAnchor: state.desktopLegend.yanchor,
+        legendFontSize: state.desktopLegend.fontSize,
+      };
+    }
+    let topMargin;
+    if (state.legendCount === 0) topMargin = 16;
+    else if (state.legendCount <= 2) topMargin = 38;
+    else if (state.legendCount <= 4) topMargin = 56;
+    else topMargin = 72;
+
+    const margin = state.isHeatmap
+      ? { l: 54, r: 46, t: topMargin, b: 32 }
+      : { l: 48, r: 14, t: topMargin, b: 40 };
+
+    return {
+      isNarrow: true,
+      margin,
+      xTickAngle: 0,
+      xNTicks: 4,
+      xAutomargin: false,
+      xTickFontSize: 9.5,
+      xTitleStandoff: 6,
+      yTickFontSize: 9.5,
+      yTitleStandoff: 4,
+      legendY: 1.02,
+      legendYAnchor: 'bottom',
+      legendFontSize: 9.5,
+    };
+  };
+
+  const applyResponsiveToLayout = (plotLayout, state, width) => {
+    const cfg = getResponsiveConfig(state, width);
+    plotLayout.width = width;
+    plotLayout.height = state.fixedHeight;
+    plotLayout.autosize = false;
+    plotLayout.dragmode = false;
+    plotLayout.margin = cfg.margin;
+    plotLayout.xaxis = {
+      ...(plotLayout.xaxis || {}),
+      fixedrange: true,
+      tickangle: cfg.xTickAngle,
+      nticks: cfg.xNTicks,
+      automargin: cfg.xAutomargin,
+      tickfont: { ...((plotLayout.xaxis && plotLayout.xaxis.tickfont) || {}), size: cfg.xTickFontSize },
+      title: { ...((plotLayout.xaxis && plotLayout.xaxis.title) || {}), standoff: cfg.xTitleStandoff },
+    };
+    plotLayout.yaxis = {
+      ...(plotLayout.yaxis || {}),
+      fixedrange: true,
+      tickfont: { ...((plotLayout.yaxis && plotLayout.yaxis.tickfont) || {}), size: cfg.yTickFontSize },
+      title: { ...((plotLayout.yaxis && plotLayout.yaxis.title) || {}), standoff: cfg.yTitleStandoff },
+    };
+    if (plotLayout.showlegend !== false) {
+      plotLayout.legend = {
+        ...(plotLayout.legend || {}),
+        orientation: 'h',
+        y: cfg.legendY,
+        yanchor: cfg.legendYAnchor,
+        x: 0,
+        xanchor: 'left',
+        font: { ...((plotLayout.legend && plotLayout.legend.font) || {}), size: cfg.legendFontSize },
+      };
+    }
+    return plotLayout;
+  };
+
+  const buildResponsiveRelayout = (state, width) => {
+    const cfg = getResponsiveConfig(state, width);
+    const payload = {
+      width,
+      height: state.fixedHeight,
+      autosize: false,
+      dragmode: false,
+      margin: cfg.margin,
+      'xaxis.fixedrange': true,
+      'xaxis.tickangle': cfg.xTickAngle,
+      'xaxis.nticks': cfg.xNTicks,
+      'xaxis.automargin': cfg.xAutomargin,
+      'xaxis.tickfont.size': cfg.xTickFontSize,
+      'xaxis.title.standoff': cfg.xTitleStandoff,
+      'yaxis.fixedrange': true,
+      'yaxis.tickfont.size': cfg.yTickFontSize,
+      'yaxis.title.standoff': cfg.yTitleStandoff,
+    };
+    if (state.legendCount > 0) {
+      payload['legend.y'] = cfg.legendY;
+      payload['legend.yanchor'] = cfg.legendYAnchor;
+      payload['legend.font.size'] = cfg.legendFontSize;
+    }
+    return payload;
   };
 
   // 先基于内嵌 JSON 初始化全部读数条与按钮事件（离线/无 Plotly CDN 下同样完整可用）
@@ -1823,7 +1981,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const id = target.dataset.chartId;
     const spec = charts[id];
     const panelEl = target.closest('.chart-panel');
-    const state = buildChartState(id, spec, panelEl);
+    const state = buildChartState(id, spec, panelEl, target);
     if (!state) continue;
     chartStates.set(id, state);
     renderInspectorReadout(state);
@@ -1858,6 +2016,36 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     }
   }
+
+  // 全局轻点与滑动/拖拽区分器（捕获阶段监听 window，兼容 Plotly 透明 dragcover 覆盖层）
+  const gesture = {
+    active: false,
+    moved: false,
+    hasDown: false,
+    pointerId: null,
+    downX: 0,
+    downY: 0,
+    downScrollY: 0,
+  };
+  const checkGestureMoved = (clientX, clientY) => {
+    if (Math.hypot(clientX - gesture.downX, clientY - gesture.downY) > 8 || Math.abs(window.scrollY - gesture.downScrollY) > 6) {
+      gesture.moved = true;
+    }
+  };
+  window.addEventListener('pointermove', (ev) => {
+    if (!gesture.active || ev.pointerId !== gesture.pointerId) return;
+    checkGestureMoved(ev.clientX, ev.clientY);
+  }, { passive: true, capture: true });
+  window.addEventListener('pointerup', (ev) => {
+    if (!gesture.active || ev.pointerId !== gesture.pointerId) return;
+    checkGestureMoved(ev.clientX, ev.clientY);
+    gesture.active = false;
+  }, { passive: true, capture: true });
+  window.addEventListener('pointercancel', (ev) => {
+    if (!gesture.active || ev.pointerId !== gesture.pointerId) return;
+    gesture.moved = true;
+    gesture.active = false;
+  }, { passive: true, capture: true });
 
   // 再挂载 Plotly 图表、初始垂直定位标线、高亮点与点击锁定监听
   const renderJobs = chartNodes.map(async (target) => {
@@ -1894,17 +2082,36 @@ document.addEventListener('DOMContentLoaded', async () => {
       const plotLayout = clone(spec.layout || {});
       plotLayout.shapes = [...state.baseShapes, ...buildPinShapes(state, state.currentIndex)];
 
+      const initWidth = Math.max(240, Math.floor(target.clientWidth));
+      const fixedHeight = Number(target.dataset.chartHeight) || Number(plotLayout.height) || 270;
+      state.fixedHeight = fixedHeight;
+      state.lastWidth = initWidth;
+      target.style.height = `${fixedHeight}px`;
+      applyResponsiveToLayout(plotLayout, state, initWidth);
+
       await window.Plotly.newPlot(target, plotData, plotLayout, {
-        responsive: true,
+        responsive: false,
         displayModeBar: false,
         scrollZoom: false,
         displaylogo: false,
+        doubleClick: false,
       });
       plots.set(id, target);
 
+      target.addEventListener('pointerdown', (ev) => {
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+        gesture.active = true;
+        gesture.moved = false;
+        gesture.hasDown = true;
+        gesture.pointerId = ev.pointerId;
+        gesture.downX = ev.clientX;
+        gesture.downY = ev.clientY;
+        gesture.downScrollY = window.scrollY;
+      }, { passive: true, capture: true });
+
       if (typeof target.on === 'function') {
         target.on('plotly_click', (ev) => {
-          if (!ev || !Array.isArray(ev.points) || !ev.points.length) return;
+          if (gesture.moved || !ev || !Array.isArray(ev.points) || !ev.points.length) return;
           state.lastPlotlyClickAt = performance.now();
           const idx = findNearestIndexFromX(state, ev.points[0].x);
           if (idx >= 0) {
@@ -1913,15 +2120,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
       }
 
-      let downX = 0;
-      let downY = 0;
-      target.addEventListener('pointerdown', (ev) => {
-        downX = ev.clientX;
-        downY = ev.clientY;
-      });
       target.addEventListener('click', (ev) => {
-        if (performance.now() - state.lastPlotlyClickAt < 100) return;
-        if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 6) return;
+        const moved = gesture.moved || (
+          gesture.hasDown && (
+            Math.hypot(ev.clientX - gesture.downX, ev.clientY - gesture.downY) > 8 ||
+            Math.abs(window.scrollY - gesture.downScrollY) > 6
+          )
+        );
+        gesture.hasDown = false;
+        if (moved || performance.now() - state.lastPlotlyClickAt < 120) return;
         const idx = findNearestIndexFromClick(state, target, ev.clientX, ev.clientY);
         if (idx >= 0) {
           pinChart(id, idx, { syncGroup: true, ensureVisible: false });
@@ -1933,7 +2140,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   await Promise.all(renderJobs);
 
-  // 三腿联动控制（按钮切换 + 双向拖动缩放同步 + 窗口越界自动重定位）
+  // 三腿联动控制（按钮切换 + 步进自动平移同步 + 窗口越界自动重定位）
   const applyFundingRange = async (range, label, sourceId) => {
     if (syncing || !Array.isArray(range) || range.length !== 2) return;
     syncing = true;
@@ -2072,17 +2279,58 @@ document.addEventListener('DOMContentLoaded', async () => {
     setActive(sections[0].id);
   }
 
-  // 响应式窗口缩放防抖
-  if (window.Plotly && plots.size) {
+  // 仅在容器宽度真实变化时重算宽度与窄屏排版（杜绝 iOS 上下滚动隐藏地址栏触发压缩）
+  if (window.Plotly && plots.size && typeof ResizeObserver === 'function') {
+    const pendingWidths = new Map();
     let resizeTimer = null;
-    window.addEventListener('resize', () => {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => {
-        for (const plot of plots.values()) {
-          try { window.Plotly.Plots.resize(plot); } catch {}
+
+    const flushWidthUpdates = () => {
+      resizeTimer = null;
+      const updates = Array.from(pendingWidths.entries());
+      pendingWidths.clear();
+      for (const [id, nextWidth] of updates) {
+        const plot = plots.get(id);
+        const state = chartStates.get(id);
+        if (!plot || !state) continue;
+        if (Math.abs(nextWidth - state.lastWidth) < 2) continue;
+        state.lastWidth = nextWidth;
+        const payload = buildResponsiveRelayout(state, nextWidth);
+        try {
+          void window.Plotly.relayout(plot, payload);
+        } catch {}
+      }
+    };
+
+    const ro = new ResizeObserver((entries) => {
+      let changed = false;
+      for (const entry of entries) {
+        const id = entry.target && entry.target.dataset && entry.target.dataset.observeChartId;
+        if (!id) continue;
+        const plot = plots.get(id);
+        const state = chartStates.get(id);
+        if (!plot || !state) continue;
+        const measured = entry.contentRect && entry.contentRect.width > 0
+          ? entry.contentRect.width
+          : plot.clientWidth;
+        const nextWidth = Math.max(240, Math.floor(measured));
+        if (Math.abs(nextWidth - state.lastWidth) >= 2) {
+          pendingWidths.set(id, nextWidth);
+          changed = true;
         }
-      }, 120);
+      }
+      if (changed) {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(flushWidthUpdates, 120);
+      }
     });
+
+    for (const [id, state] of chartStates.entries()) {
+      const observeEl = state.panelEl || plots.get(id);
+      if (observeEl && plots.has(id)) {
+        observeEl.dataset.observeChartId = id;
+        ro.observe(observeEl);
+      }
+    }
   }
 
   document.documentElement.dataset.dashboardReady = 'true';

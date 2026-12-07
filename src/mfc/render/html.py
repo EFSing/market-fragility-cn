@@ -483,9 +483,12 @@ def _render_chart_panel(chart_id: str, charts: Mapping) -> str:
         return (
             f'<figure class="chart-panel" data-chart-panel="{_e(chart_id)}">'
             f'<figcaption class="chart-title"><span>{_e(title)}</span></figcaption>'
-            f'<div id="{_e(chart_id)}" class="plot" data-chart-id="{_e(chart_id)}"></div>'
+            f'<div id="{_e(chart_id)}" class="plot plot-empty" data-chart-id="{_e(chart_id)}">暂无可绘制观测</div>'
             "</figure>"
         )
+    layout = spec.get("layout") if isinstance(spec.get("layout"), Mapping) else {}
+    raw_height = layout.get("height")
+    chart_height = int(round(float(raw_height))) if _is_num(raw_height) and float(raw_height) > 0 else 270
     x_label, total_pts, items = initial
     item_parts = []
     for color, name, val_text, note in items:
@@ -513,7 +516,8 @@ def _render_chart_panel(chart_id: str, charts: Mapping) -> str:
         '<button type="button" class="inspector-btn inspector-latest" data-step="latest" data-at-latest="true" aria-label="跳回最新观测点" title="跳回最新观测点" disabled>最新</button>'
         "</div>"
         "</div>"
-        f'<div id="{_e(chart_id)}" class="plot" data-chart-id="{_e(chart_id)}"></div>'
+        f'<div id="{_e(chart_id)}" class="plot" data-chart-id="{_e(chart_id)}" '
+        f'data-chart-height="{chart_height}" style="height:{chart_height}px;"></div>'
         "</figure>"
     )
 

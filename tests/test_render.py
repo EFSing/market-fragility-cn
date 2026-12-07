@@ -254,3 +254,49 @@ def test_bilingual_labels_and_chart_inspector_markup(fixture_build):
         assert insp.select_one('[data-step="-1"]') is not None
         assert insp.select_one('[data-step="1"]') is not None
         assert insp.select_one('[data-step="latest"]') is not None
+
+
+def test_mobile_chart_height_lock_and_no_drag_zoom(fixture_build):
+    html = fixture_build.output.read_text(encoding="utf-8")
+    model = fixture_build.view_model
+    soup = BeautifulSoup(html, "html.parser")
+
+    # 全部 37 张图表强制锁定 dragmode=False / fixedrange=True / autosize=False
+    charts = model["charts"]
+    assert len(charts) == 37
+    for cid, spec in charts.items():
+        layout = spec["layout"]
+        assert layout["dragmode"] is False, cid
+        assert layout["xaxis"]["fixedrange"] is True, cid
+        assert layout["yaxis"]["fixedrange"] is True, cid
+        assert layout["autosize"] is False, cid
+        assert layout["height"] >= 220, cid
+
+        plot_el = soup.select_one(f'.plot[data-chart-id="{cid}"]')
+        assert plot_el is not None, cid
+        expected_h = str(int(round(float(layout["height"]))))
+        assert plot_el.get("data-chart-height") == expected_h, cid
+        assert f"height:{expected_h}px" in (plot_el.get("style") or "").replace(" ", ""), cid
+        assert "plot-empty" not in (plot_el.get("class") or []), cid
+
+    # 空图不强制固定大高度，保留 .plot-empty 样式
+    mutated = deepcopy(model)
+    mutated["charts"]["funding-reserves-chart"]["data"] = []
+    empty_soup = BeautifulSoup(render_dashboard_html(mutated), "html.parser")
+    empty_plot = empty_soup.select_one('.plot[data-chart-id="funding-reserves-chart"]')
+    assert empty_plot is not None
+    assert "plot-empty" in (empty_plot.get("class") or [])
+    assert not empty_plot.has_attr("data-chart-height")
+    assert "height:" not in (empty_plot.get("style") or "")
+
+    # CSS / JS 防压缩与防误触硬门禁
+    assert "min-height: 220px;" in html
+    assert "min-height: 88px;" not in html
+    assert "touch-action: pan-y !important;" in html
+    assert "Plotly.Plots.resize" not in html
+    assert "ResizeObserver" in html
+    assert "responsive: false" in html
+    assert "doubleClick: false" in html
+    toolbar_hint = soup.select_one("#funding-pressure .toolbar-hint").get_text(strip=True)
+    assert "拖拽缩放" not in toolbar_hint
+    assert "三张图表自动同步对齐" in toolbar_hint
