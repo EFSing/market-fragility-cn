@@ -1,0 +1,20 @@
+[Unit]
+Description=市场脆弱性看板定时构建及发布
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=market-fragility
+Group=market-fragility
+WorkingDirectory=/opt/market-fragility-cn
+Environment=PYTHONUNBUFFERED=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+Environment=MFCN_LOW_MEMORY=1
+EnvironmentFile=-/etc/market-fragility-cn.env
+ExecStart=/bin/bash /opt/market-fragility-cn/deploy/vps/run-hourly.sh
+MemoryAccounting=true
+MemoryMax=512M
+Nice=10
+TimeoutStartSec=15min

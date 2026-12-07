@@ -61,17 +61,17 @@ def _run_jobs(jobs, health, as_of, *, workers):
     return values
 
 
-def _yahoo_bundle(yahoo, health, as_of):
+def _yahoo_bundle(yahoo, health, as_of, *, low_memory=False):
     price_jobs = {f"yahoo:price:{id}": partial(yahoo.fetch_history, id, as_of=as_of)
                   for id in (*WEEKLY_TICKERS, *DAILY_TICKERS)}
     listings = {f"yahoo:expirations:{id}": partial(yahoo.fetch_option_expirations, id) for id in OPTION_TICKERS}
-    bundle = _run_jobs({**price_jobs, **listings}, health, as_of, workers=6)
+    bundle = _run_jobs({**price_jobs, **listings}, health, as_of, workers=2 if low_memory else 6)
     chains = {}
     for symbol in OPTION_TICKERS:
         expiry = _data(bundle.get(f"yahoo:expirations:{symbol}")) or ()
         for day in [day for day in expiry if day > as_of][:6]:
             chains[f"yahoo:options:{symbol}:{day}"] = partial(yahoo.fetch_option_chain, symbol, day, as_of=as_of)
-    fetched = _run_jobs(chains, health, as_of, workers=4) if chains else {}
+    fetched = _run_jobs(chains, health, as_of, workers=2 if low_memory else 4) if chains else {}
     prices = {key.rsplit(":", 1)[-1]: data for key, value in bundle.items()
               if key.startswith("yahoo:price:") and (data := _data(value))}
     return prices, tuple(value.data for value in fetched.values() if value.data is not None)
@@ -79,13 +79,14 @@ def _yahoo_bundle(yahoo, health, as_of):
 
 def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClient | None = None) -> MetricsInputs:
     client = client or HttpClient(timeout=(4, 8), max_attempts=2)
+    low_memory = os.getenv("MFCN_LOW_MEMORY") == "1"
     fred = FredSource(client, health)
     nyfed, fed = NYFedSource(client, health), FedOfficialSource(client, health)
     treasury = TreasurySource(client, health)
     cboe, ssga = CboeSource(client, health, fred), SsgaSource(client, health)
     crypto, cftc = CryptoSource(client, health), CftcSource(client, health)
     request = {
-        "fred": partial(fred.fetch_many, workers=8),
+        "fred": partial(fred.fetch_many, workers=2 if low_memory else 8),
         "nyfed:sofr": nyfed.fetch_sofr, "nyfed:bgcr": nyfed.fetch_bgcr,
         "nyfed:NYFED_REPO": nyfed.fetch_repo, "nyfed:NYFED_ON_RRP": nyfed.fetch_on_rrp,
         "fed:h41": fed.fetch_h41, "fed:iorb": fed.fetch_iorb, "fed:fomc": fed.fetch_fomc,
@@ -96,8 +97,8 @@ def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClie
         "crypto:BTC": partial(crypto.fetch, "BTC"), "crypto:ETH": partial(crypto.fetch, "ETH"),
     }
     jobs = {key: partial(callback, as_of=as_of) for key, callback in request.items()}
-    jobs["yahoo"] = partial(_yahoo_bundle, YahooSource(health), health, as_of)
-    data = _run_jobs(jobs, health, as_of, workers=10)
+    jobs["yahoo"] = partial(_yahoo_bundle, YahooSource(health), health, as_of, low_memory=low_memory)
+    data = _run_jobs(jobs, health, as_of, workers=3 if low_memory else 10)
     rates = {**_series(data.get("nyfed:sofr")), **_series(data.get("nyfed:bgcr"))}
     for id in ("NYFED_REPO", "NYFED_ON_RRP"):
         if (feed := _data(data.get(f"nyfed:{id}"))) is not None:

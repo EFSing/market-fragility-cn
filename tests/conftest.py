@@ -1,3 +1,4 @@
+import json
 import socket
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +37,36 @@ def no_internet(monkeypatch):
 def tmp_path():
     with TemporaryDirectory(prefix="mfcn-pytest-", dir=scratch_parent()) as directory:
         yield Path(directory)
+
+
+@pytest.fixture
+def publish_page(tmp_path):
+    from scripts.refresh_guard import MODULE_IDS, TITLE
+
+    def make(*, update_model=None, extra_text="", omit_section=None, literal_json=None):
+        model = {
+            "title_zh": TITLE, "as_of": "2026-12-07", "mode": "fixture",
+            "modules": [{"id": id_} for id_ in sorted(MODULE_IDS)],
+            "health": {
+                "rows": [
+                    {"id": f"测试源:{i}", "status": "cached" if i == 11 else "live",
+                     "observation_date": "2026-12-07", "fetched_at": "2026-12-07T01:00:00+00:00"}
+                    for i in range(12)
+                ],
+            },
+        }
+        if update_model is not None:
+            update_model(model)
+        payload = json.dumps(model, ensure_ascii=False) if literal_json is None else literal_json
+        sections = "".join(f'<section id="{id_}">模块内容</section>'
+                           for id_ in sorted(MODULE_IDS) if id_ != omit_section)
+        html = (f'<!doctype html><html lang="zh-CN"><head><title>{TITLE}</title></head><body>{sections}'
+                f'{extra_text}<script id="mfc-view-model" type="application/json">{payload}</script></body></html>')
+        page = tmp_path / "index.html"
+        page.write_text(html, encoding="utf-8")
+        return page
+
+    return make
 
 
 @pytest.fixture

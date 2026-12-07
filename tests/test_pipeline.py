@@ -109,11 +109,25 @@ def test_state_writes_are_explicit_and_fixture_never_writes_production(tmp_path,
     assert snapshot == {p.name: p.read_bytes() for p in store.data_dir.glob("*.json")}
 
 
-def test_live_orchestration_wires_every_source_with_isolated_provider_failure(tmp_path, dates_and_inputs, monkeypatch):
+@pytest.mark.parametrize("low_memory", (False, True))
+def test_live_orchestration_wires_every_source_with_isolated_provider_failure(
+    tmp_path, dates_and_inputs, monkeypatch, low_memory,
+):
     stamp, sample = dates_and_inputs
     health = HealthRegistry(StateStore(tmp_path))
     as_of = stamp.date()
     import mfc.pipeline as pipe
+
+    monkeypatch.setenv("MFCN_LOW_MEMORY", "1" if low_memory else "0")
+    worker_limits = {}
+    original_jobs = pipe._run_jobs
+
+    def record_workers(jobs, *args, workers, **kwargs):
+        group = "providers" if "fred" in jobs else "yahoo_history" if "yahoo:price:SPY" in jobs else "options"
+        worker_limits[group] = workers
+        return original_jobs(jobs, *args, workers=workers, **kwargs)
+
+    monkeypatch.setattr(pipe, "_run_jobs", record_workers)
 
     def feed(key, value):
         return result(health, key, value, frequency="日频", max_age_days=15, as_of=as_of,
@@ -128,7 +142,11 @@ def test_live_orchestration_wires_every_source_with_isolated_provider_failure(tm
     def unexpected(**kwargs):
         raise OSError("fixture connectivity")
 
-    provider("FredSource", fetch_many=lambda **kw: multiple("fred", sample.fred))
+    def fetch_fred(*, workers, **kwargs):
+        assert workers == (2 if low_memory else 8)
+        return multiple("fred", sample.fred)
+
+    provider("FredSource", fetch_many=fetch_fred)
     provider("NYFedSource", fetch_sofr=lambda **kw: multiple("nyfed", {id: item for id, item in sample.nyfed.items()
                                                                      if id.startswith("SOFR")}),
              fetch_bgcr=lambda **kw: multiple("nyfed", {id: sample.nyfed[id] for id in ("BGCR", "BGCRVOL")}),
@@ -160,6 +178,10 @@ def test_live_orchestration_wires_every_source_with_isolated_provider_failure(tm
     assert collected.cftc == sample.cftc and collected.spy_holdings == sample.spy_holdings
     assert collected.vix_curve == sample.vix_curve and collected.funding_rates == sample.funding_rates
     assert health.snapshot()["cftc:disaggregated"].status == SourceStatus.UNAVAILABLE
+    expected = {"providers": 3, "yahoo_history": 2, "options": 2} if low_memory else {
+        "providers": 10, "yahoo_history": 6, "options": 4,
+    }
+    assert worker_limits == expected
 
 
 def test_html_escapes_embedded_untrusted_diagnostic_and_title():

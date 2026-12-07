@@ -11,3 +11,4 @@ node_modules/
 data/*.json
 data/fred-cache/*.csv
 data/fred-cache/TREASURY_AUCTIONS.json
+data/.refresh/

@@ -44,4 +44,18 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 - `--fixture` 使用合成多周期数据进行全离线构建。若同时设置 `MFCN_FORCE_FRED_CACHE=1`，只有 FRED 数据换成 `--data-dir` 中的现有 FRED 缓存，缺失的条目显示不可用。实网构建中的此环境变量也只控制 FRED。
 - `--no-save-state` 使用临时缓存与状态副本。常规实网构建在 `--data-dir` 中保存健康、传导链、看板和 GEX 状态。演练模式始终隔离生产状态。`MFCN_OUTPUT` 可指定默认输出位置。
 - `build_view_model` 和 JSON 文件提供相同的版本化接口。`modules` 包含 20 个有序模块，每张卡有 `explanation.what` 和 `explanation.current`。`chart_ids` 指向 `charts` 的数据配置，`chart_interactions` 包含三腿时间范围。`health.rows` 提供中文名称、状态、观测日与异常说明。
-- `render_dashboard_html(view_model)` 的最小 HTML 在 `<script id="mfc-view-model" type="application/json">` 中嵌入同一份模型。
+- `render_dashboard_html(view_model)` 在 `<script id="mfc-view-model" type="application/json">` 中嵌入同一份模型。
+
+## Phase 3B 浅色研报看板
+
+内嵌视图模型由浅色中文研报界面渲染，指标白话说明常驻于每张卡片。Node.js 环境可执行下面的浏览器回归。
+
+~~~powershell
+npm.cmd install --no-package-lock
+npx.cmd playwright install chromium
+npm.cmd run test:browser
+~~~
+
+## Phase 4 小型 VPS 定时发布
+
+在 Google VPS 上由 systemd 每小时构建，检查页面和健康数据，再把静态产物以单个根提交覆盖到 GitHub Pages 的 `gh-pages` 分支。数据缓存和运行状态保留在 VPS 本地。部署者先在 VPS 应用目录执行 `bash deploy/vps/install.sh`，随后使用 `DRY_RUN=1 MFCN_BUILD_FIXTURE=1 bash deploy/vps/run-hourly.sh` 做离线演练。服务账号、Deploy Key、重试策略与 Pages 的完整配置见 [VPS 部署手册](deploy/vps/README.md)。
