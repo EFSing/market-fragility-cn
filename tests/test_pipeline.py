@@ -1,0 +1,172 @@
+from dataclasses import replace
+from datetime import timedelta
+from json import dumps, loads
+from pathlib import Path
+from types import SimpleNamespace
+import re
+
+import pytest
+
+from mfc.health import HealthRegistry, result
+from mfc.models import SourceStatus
+from mfc.pipeline import build_fixture_inputs, collect_live_inputs, run_build
+from mfc.render import render_dashboard_html
+from mfc.sources._series_cache import merge_cache
+from mfc.sources.yahoo import DAILY_TICKERS, WEEKLY_TICKERS
+from mfc.state_store import StateStore
+
+
+@pytest.fixture(scope="module")
+def dates_and_inputs():
+    from datetime import UTC, datetime
+    stamp = datetime(2026, 12, 7, 2, tzinfo=UTC)
+    return stamp, build_fixture_inputs(stamp.date())
+
+
+def _module(model, id):
+    return next(module for module in model["modules"] if module["id"] == id)
+
+
+def test_temporary_outputs_stay_outside_archive(tmp_path):
+    archive = Path("D:/ChatGPT/archive")
+    if archive.exists():
+        assert not tmp_path.resolve().is_relative_to(archive.resolve())
+
+
+def test_fixture_build_exposes_twenty_modules_and_complete_json_contract(tmp_path, dates_and_inputs):
+    stamp, inputs = dates_and_inputs
+    output = tmp_path / "dashboard.json"
+    build = run_build(output, tmp_path / "unused", fixture=True, save_state=False,
+                      as_of=stamp.date(), inputs=inputs)
+    model = loads(output.read_text(encoding="utf-8"))
+    assert model == build.view_model and model["schema_version"] == 1 and model["mode"] == "fixture"
+    assert len(model["modules"]) == len({module["id"] for module in model["modules"]}) == 20
+    assert len(inputs.market) == 40 and len(inputs.cftc) >= 40 and len(inputs.auctions) >= 700
+    assert model["built_at"]["beijing"].endswith("+08:00")
+    for module in model["modules"]:
+        assert module["cards"]
+        for card in module["cards"]:
+            assert 20 <= len(card["explanation"]["what"]) <= 42
+            assert card["explanation"]["current"].strip()
+        for chart in module["chart_ids"]:
+            assert chart in model["charts"]
+    assert len(model["health"]["rows"]) >= 120
+    assert _module(model, "lpi")["data"]["common_as_of_week"]
+    assert _module(model, "spy-concentration")["data"]["sample_count"] == 47
+    assert model["chart_interactions"]["funding_ranges"].keys() == {"3M", "6M", "1Y", "3Y"}
+    assert all(model["charts"][id]["data"] for id in model["chart_interactions"]["funding_charts"])
+    assert dumps(model, ensure_ascii=False, allow_nan=False)
+    assert not (tmp_path / "unused").exists()
+
+
+def test_one_missing_leg_leaves_other_series_and_html_valid(tmp_path, dates_and_inputs):
+    stamp, inputs = dates_and_inputs
+    reduced = replace(inputs, fred={key: value for key, value in inputs.fred.items() if key != "WRESBAL"},
+                      h41={key: value for key, value in inputs.h41.items() if key != "WRESBAL"})
+    build = run_build(tmp_path / "index.html", tmp_path / "data", fixture=True, save_state=False,
+                      as_of=stamp.date(), inputs=reduced)
+    module = _module(build.view_model, "funding-pressure")
+    assert module["data"]["incomplete_data"] is True
+    by_id = {card["id"]: card for card in module["cards"]}
+    assert by_id["reserves_pressure"]["state_zh"] == "不可用"
+    assert build.view_model["charts"]["funding-reserves-chart"]["data"] == []
+    assert build.view_model["charts"]["funding-tga-chart"]["data"]
+    assert build.view_model["charts"]["funding-price-chart"]["data"]
+    text = build.output.read_text(encoding="utf-8")
+    assert "美股与美元流动性脆弱性看板" in text and 'lang="zh-CN"' in text
+    encoded = re.search(r'<script id="mfc-view-model" type="application/json">(.*?)</script>', text).group(1)
+    assert loads(encoded) == build.view_model
+
+
+def test_force_cache_fixture_uses_seeded_cache_and_preserves_source_files(tmp_path, dates_and_inputs, monkeypatch):
+    stamp, inputs = dates_and_inputs
+    data = tmp_path / "data"
+    archive = data / "fred-cache" / "DGS10.csv"
+    merge_cache(archive, {"DGS10": {stamp.date() - timedelta(days=3): 4.21}}, stamp)
+    store = StateStore(data)
+    store.write("dash-state", {"untouched": 123})
+    original = {path.name: path.read_bytes() for path in data.rglob("*") if path.is_file()}
+    monkeypatch.setenv("MFCN_FORCE_FRED_CACHE", "1")
+    build = run_build(tmp_path / "cache.json", data, fixture=True, save_state=False,
+                      as_of=stamp.date(), inputs=inputs)
+    assert build.health["fred:DGS10"].status == SourceStatus.CACHED
+    assert build.health["fred:DGS2"].status == SourceStatus.UNAVAILABLE
+    rates = {card["id"]: card for card in _module(build.view_model, "rates")["cards"]}
+    assert rates["DGS10"]["state_zh"] == "缓存" and rates["DGS10"]["value"] == 4.21
+    assert rates["DGS10"]["color"] == "gray"
+    assert original == {path.name: path.read_bytes() for path in data.rglob("*") if path.is_file()}
+
+
+def test_state_writes_are_explicit_and_fixture_never_writes_production(tmp_path, dates_and_inputs):
+    stamp, inputs = dates_and_inputs
+    store = StateStore(tmp_path / "state")
+    run_build(tmp_path / "writes.json", store.data_dir, inputs=inputs, as_of=stamp.date())
+    assert store.path("health").exists() and store.path("chain-state").exists()
+    assert store.read("dash-state")["snapshots"]
+    assert store.read("gex-history")["snapshots"]
+    snapshot = {p.name: p.read_bytes() for p in store.data_dir.glob("*.json")}
+    run_build(tmp_path / "fixture.json", store.data_dir, inputs=inputs, as_of=stamp.date(), fixture=True)
+    assert snapshot == {p.name: p.read_bytes() for p in store.data_dir.glob("*.json")}
+
+
+def test_live_orchestration_wires_every_source_with_isolated_provider_failure(tmp_path, dates_and_inputs, monkeypatch):
+    stamp, sample = dates_and_inputs
+    health = HealthRegistry(StateStore(tmp_path))
+    as_of = stamp.date()
+    import mfc.pipeline as pipe
+
+    def feed(key, value):
+        return result(health, key, value, frequency="日频", max_age_days=15, as_of=as_of,
+                      observation_date=as_of if value is not None else None, fetched_at=stamp)
+
+    def multiple(prefix, values):
+        return {id: feed(f"{prefix}:{id}", data) for id, data in values.items()}
+
+    def provider(name, **methods):
+        monkeypatch.setattr(pipe, name, lambda *args: SimpleNamespace(**methods))
+
+    def unexpected(**kwargs):
+        raise OSError("fixture connectivity")
+
+    provider("FredSource", fetch_many=lambda **kw: multiple("fred", sample.fred))
+    provider("NYFedSource", fetch_sofr=lambda **kw: multiple("nyfed", {id: item for id, item in sample.nyfed.items()
+                                                                     if id.startswith("SOFR")}),
+             fetch_bgcr=lambda **kw: multiple("nyfed", {id: sample.nyfed[id] for id in ("BGCR", "BGCRVOL")}),
+             fetch_repo=lambda **kw: feed("nyfed:NYFED_REPO", sample.nyfed["NYFED_REPO"]),
+             fetch_on_rrp=lambda **kw: feed("nyfed:NYFED_ON_RRP", sample.nyfed["NYFED_ON_RRP"]))
+    provider("FedOfficialSource", fetch_h41=lambda **kw: multiple("fed:h41", sample.h41),
+             fetch_iorb=lambda **kw: feed("fed:iorb", sample.fed_iorb),
+             fetch_fomc=lambda **kw: feed("fed:fomc", sample.fomc))
+    provider("TreasurySource", fetch_dts=lambda **kw: feed("treasury:dts", sample.dts),
+             fetch_coupon_auctions=lambda **kw: feed("treasury:coupons", sample.auctions),
+             fetch_upcoming=lambda **kw: feed("treasury:upcoming", sample.upcoming_auctions))
+    provider("CboeSource", fetch_term_structure=lambda **kw: feed("cboe:term_structure", sample.vix_curve))
+    provider("CryptoSource", fetch=lambda id, **kw: feed("crypto:" + id, sample.funding_rates[id]))
+    provider("CftcSource", fetch_tff=lambda **kw: feed("cftc:tff", sample.cftc), fetch_disaggregated=unexpected)
+    provider("SsgaSource", fetch=lambda **kw: feed("ssga:spy", sample.spy_holdings))
+    provider("YahooSource",
+             fetch_history=lambda id, **kw: feed(f"yahoo:price:{id}", sample.market[id][-2:]),
+             fetch_option_expirations=lambda id: feed(f"yahoo:expirations:{id}",
+                                                      [item.expiration for item in sample.option_chains if item.symbol == id]),
+             fetch_option_chain=lambda id, day, **kw: feed(f"yahoo:options:{id}:{day}",
+                                                           next(item for item in sample.option_chains
+                                                                if item.symbol == id and item.expiration == day)))
+    collected = collect_live_inputs(health, as_of=as_of)
+    assert collected.fed_iorb == sample.fed_iorb and len(collected.nyfed) == len(sample.nyfed)
+    assert collected.h41 == sample.h41 and collected.dts == sample.dts
+    assert collected.auctions == sample.auctions and collected.upcoming_auctions == sample.upcoming_auctions
+    assert set(collected.market) == {*WEEKLY_TICKERS, *DAILY_TICKERS}
+    assert len(collected.option_chains) == len(sample.option_chains)
+    assert collected.cftc == sample.cftc and collected.spy_holdings == sample.spy_holdings
+    assert collected.vix_curve == sample.vix_curve and collected.funding_rates == sample.funding_rates
+    assert health.snapshot()["cftc:disaggregated"].status == SourceStatus.UNAVAILABLE
+
+
+def test_html_escapes_embedded_untrusted_diagnostic_and_title():
+    injected = "</script><img src=broken>"
+    model = {"title_zh": injected, "mode_label_zh": "离线", "disclaimer_zh": "声明",
+             "diagnostic": injected, "modules": []}
+    rendered = render_dashboard_html(model)
+    assert "<img" not in rendered and rendered.count("</script>") == 1
+    assert loads(re.search(r'<script id="mfc-view-model" type="application/json">(.*?)</script>',
+                           rendered).group(1)) == model

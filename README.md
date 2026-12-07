@@ -15,7 +15,7 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 .venv\Scripts\python.exe scripts/smoke_sources.py --live
 ```
 
-实网冒烟仅读取上游，状态与缓存写入自动清理的临时目录。Windows 有 D 盘时使用 `D:\Temp`。所有单测使用模拟响应或本地数据。
+实网冒烟仅读取上游，状态与缓存写入自动清理的临时目录。单测和构建优先使用 `D:\Temp`。如果该路径实际指向归档区，改用系统临时目录。所有单测使用模拟响应或本地数据。
 
 ## 数据与状态
 
@@ -33,3 +33,15 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 - 准备金和 GDP 统一为十亿美元计算。Phase 1 未保存发布版本，季度 GDP 历史统一滞后 45 天进入计算。四周余额变化使用目标观测日前后两天内最近的实测值。
 - 跨板块相关性使用完整对齐的 11 只 ETF 和 10／21 个交易日收益。NDX 代理在杠杆基金净仓分位不高于 10 时触发，也可由四周内自该区间回升且净仓增加触发。
 - GEX 默认使用 4% 无风险利率、零股息率及 100 股合约乘数，利率和股息率可由调用方传入。看涨 GEX 为正、看跌为负。净 GEX 只是按持仓规模计算的放大器代理。
+
+## Phase 3A 构建与前端接口
+
+```powershell
+.venv\Scripts\python.exe scripts/build.py --fixture --no-save-state --output dist/dashboard.json
+.venv\Scripts\python.exe scripts/build.py --no-save-state --output dist/index.html
+```
+
+- `--fixture` 使用合成多周期数据进行全离线构建。若同时设置 `MFCN_FORCE_FRED_CACHE=1`，只有 FRED 数据换成 `--data-dir` 中的现有 FRED 缓存，缺失的条目显示不可用。实网构建中的此环境变量也只控制 FRED。
+- `--no-save-state` 使用临时缓存与状态副本。常规实网构建在 `--data-dir` 中保存健康、传导链、看板和 GEX 状态。演练模式始终隔离生产状态。`MFCN_OUTPUT` 可指定默认输出位置。
+- `build_view_model` 和 JSON 文件提供相同的版本化接口。`modules` 包含 20 个有序模块，每张卡有 `explanation.what` 和 `explanation.current`。`chart_ids` 指向 `charts` 的数据配置，`chart_interactions` 包含三腿时间范围。`health.rows` 提供中文名称、状态、观测日与异常说明。
+- `render_dashboard_html(view_model)` 的最小 HTML 在 `<script id="mfc-view-model" type="application/json">` 中嵌入同一份模型。

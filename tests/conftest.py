@@ -1,4 +1,3 @@
-import os
 import socket
 from datetime import UTC, datetime
 from pathlib import Path
@@ -6,6 +5,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import pytest
+
+from mfc._temporary import scratch_parent
 
 from mfc.health import HealthRegistry
 from mfc.state_store import StateStore
@@ -33,11 +34,7 @@ def no_internet(monkeypatch):
 
 @pytest.fixture
 def tmp_path():
-    root = None
-    if os.name == "nt" and Path("D:/").exists():
-        root = Path("D:/Temp")
-        root.mkdir(exist_ok=True)
-    with TemporaryDirectory(prefix="mfcn-pytest-", dir=root) as directory:
+    with TemporaryDirectory(prefix="mfcn-pytest-", dir=scratch_parent()) as directory:
         yield Path(directory)
 
 

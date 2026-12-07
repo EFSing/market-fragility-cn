@@ -5,6 +5,7 @@ __pycache__/
 .coverage
 build/
 dist/
+node_modules/
 *.egg-info/
 *.tmp
 data/*.json
