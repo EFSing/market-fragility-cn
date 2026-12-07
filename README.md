@@ -24,3 +24,12 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 - 纽约联储 BGCR 的 `last/1000` 遇到请求上限时改用日期范围接口。财政部拍卖默认使用 Fiscal Data 新版接口，并支持旧版与 TreasuryDirect。FOMC 决议日历区分利率决议与政策战略会议。
 - VIX 期限结构优先使用 Cboe 官方日线，同一观测日才参与配对。备选使用 FRED 的 VIXCLS 和 VXVCLS。资金费率按已结算的 8 小时周期验证，并以百分比输出。
 - `StateStore` 原子写入独立 JSON 文件，包含健康记录、链式状态、SPY 集中度、看板状态和 GEX 历史。SPY 样本门槛按 60 个不同持仓日期计算。
+
+## Phase 2 计算入口
+
+`mfc.metrics.evaluate_dashboard(MetricsInputs(...), as_of=日期)` 接收采集层已解析的数据并返回各模块结果。每项状态带有中英文名称、观测日和触发原因。读取历史快照与保存本次有效状态由调用方分别使用 `load_gex_history`、`load_dash_snapshots`、`update_gex_history`、`update_chain_state`、`update_dash_state` 完成。
+
+- LPI 和美债基差代理至少需要两个同周有效因子或期限，扩展分位起步需要 52 个样本。尾部收益以 LPI 周三之后首个周收盘为起点，只统计走完整个观察期的路径。久期供给使用公告发行额，缺失时采用已知的中标额。
+- 准备金和 GDP 统一为十亿美元计算。Phase 1 未保存发布版本，季度 GDP 历史统一滞后 45 天进入计算。四周余额变化使用目标观测日前后两天内最近的实测值。
+- 跨板块相关性使用完整对齐的 11 只 ETF 和 10／21 个交易日收益。NDX 代理在杠杆基金净仓分位不高于 10 时触发，也可由四周内自该区间回升且净仓增加触发。
+- GEX 默认使用 4% 无风险利率、零股息率及 100 股合约乘数，利率和股息率可由调用方传入。看涨 GEX 为正、看跌为负。净 GEX 只是按持仓规模计算的放大器代理。
