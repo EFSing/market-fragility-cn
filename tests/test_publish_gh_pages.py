@@ -1,9 +1,12 @@
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 import subprocess
 
 import pytest
 
+from mfc.ai_summary import build_ai_summary, to_public_ai_summary
+from mfc.state_store import StateStore
 from scripts.publish_gh_pages import PublishError, main, publish_gh_pages
 from scripts.refresh_guard import GuardError
 
@@ -12,6 +15,13 @@ def _git(directory, *args):
     result = subprocess.run(["git", *args], cwd=directory, check=True, capture_output=True,
                             encoding="utf-8", timeout=30)
     return result.stdout.strip()
+
+
+@pytest.fixture
+def public_summary(tmp_path):
+    now = datetime(2026, 12, 7, tzinfo=UTC)
+    record = build_ai_summary({"as_of": "2026-12-07"}, StateStore(tmp_path), fixture=True, now=now)
+    return to_public_ai_summary(record)
 
 
 @pytest.fixture
@@ -27,7 +37,8 @@ def local_repos(tmp_path):
     return workspace, bare
 
 
-def test_two_local_bare_publications_replace_root_commit_and_dry_run_preserves_it(publish_page, local_repos):
+def test_two_local_bare_publications_replace_root_commit_and_dry_run_preserves_it(publish_page, local_repos,
+                                                                                 public_summary):
     workspace, bare = local_repos
     source_head = _git(workspace, "rev-parse", "HEAD")
     health = workspace.parent / "health.json"
@@ -37,7 +48,7 @@ def test_two_local_bare_publications_replace_root_commit_and_dry_run_preserves_i
         "another-source": {"status": "stale"},
     }), encoding="utf-8")
     summary = workspace.parent / "public-summary.json"
-    summary.write_text('{"schema_version":1,"headline":"公开市场摘要","status":"ready"}\n', encoding="utf-8")
+    summary.write_text(json.dumps(public_summary, ensure_ascii=False) + "\n", encoding="utf-8")
 
     one = publish_gh_pages(publish_page(), include_health=health, include_ai_summary=summary,
                            repository=workspace, message="First")
@@ -113,12 +124,13 @@ def test_publisher_rejects_invalid_page_and_dangerous_branch(publish_page, local
     assert _git(bare, "for-each-ref", "refs/heads") == ""
 
 
-def test_publisher_cli_dry_run_succeeds_without_network(publish_page, tmp_path, monkeypatch, capsys):
+def test_publisher_cli_dry_run_succeeds_without_network(publish_page, tmp_path, monkeypatch, capsys, public_summary):
     with monkeypatch.context() as cli:
         cli.chdir(tmp_path)
         summary = tmp_path / "ai-summary.json"
-        summary.write_text('{"schema_version":1,"status":"cached","headline":"Market risk-off, desk-level signals"}',
-                           encoding="utf-8")
+        public_summary["status"] = "cached"
+        public_summary["sections"][1]["body"] += " 核对 risk-off 环境下的观测。"
+        summary.write_text(json.dumps(public_summary), encoding="utf-8")
         assert main(["--html", str(publish_page()), "--dry-run", "--include-ai-summary", str(summary)]) == 0
         output = capsys.readouterr().out
         assert "干跑通过" in output and "ai-summary.json" in output
@@ -130,18 +142,19 @@ def test_publisher_cli_dry_run_succeeds_without_network(publish_page, tmp_path, 
     (b" " * (512 * 1024 + 1), "512 KiB"),
     (b"\xff", "UTF-8"),
     (b"{", "有效"),
-    (b'{"schema_version":1,"tone":NaN}', "有效"),
-    (b'[{"schema_version":1}]', "对象"),
-    (b'{"schema_version":2}', "schema_version"),
+    (b'{"schema_version":2,"tone":NaN}', "有效"),
+    (b'[{"schema_version":2}]', "对象"),
+    (b'{"schema_version":1}', "schema_version"),
+    (b'{"schema_version":2}', "字段或长度"),
     (b'{"schema_version":true}', "schema_version"),
-    (b'{"schema_version":1,"headline":"sk-1234567890abcd"}', "敏感"),
-    (b'{"schema_version":1,"headline":"\\u0073k-1234567890abcd"}', "敏感"),
-    (b'{"schema_version":1,"headline":"Authorization: abc"}', "敏感"),
-    (b'{"schema_version":1,"headline":"Bearer abc"}', "敏感"),
-    (b'{"schema_version":1,"Authorization":"custom-token"}', "敏感"),
-    (b'{"schema_version":1,"reasoning_content":"private"}', "敏感"),
-    (b'{"schema_version":1,"headline":"test-custom-api-token"}', "敏感"),
-    (b'{"schema_version":1,"snapshot_hash":"internal"}', "非公开"),
+    (b'{"schema_version":2,"headline":"sk-1234567890abcd"}', "敏感"),
+    (b'{"schema_version":2,"headline":"\\u0073k-1234567890abcd"}', "敏感"),
+    (b'{"schema_version":2,"headline":"Authorization: abc"}', "敏感"),
+    (b'{"schema_version":2,"headline":"Bearer abc"}', "敏感"),
+    (b'{"schema_version":2,"Authorization":"custom-token"}', "敏感"),
+    (b'{"schema_version":2,"reasoning_content":"private"}', "敏感"),
+    (b'{"schema_version":2,"headline":"test-custom-api-token"}', "敏感"),
+    (b'{"schema_version":2,"snapshot_hash":"internal"}', "非公开"),
 ])
 def test_publisher_rejects_invalid_or_sensitive_ai_summary(publish_page, tmp_path, monkeypatch, content, reason):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-custom-api-token")
@@ -150,3 +163,36 @@ def test_publisher_rejects_invalid_or_sensitive_ai_summary(publish_page, tmp_pat
         summary.write_bytes(content)
     with pytest.raises((GuardError, PublishError), match=reason):
         publish_gh_pages(publish_page(), include_ai_summary=summary, dry_run=True, repository=tmp_path)
+
+
+@pytest.mark.parametrize("field,secret", [
+    ("sections", "sk-1234567890abcd"), ("sections", "reasoning_content"),
+    ("downgrade_conditions", "Bearer abc"), ("upgrade_conditions", "test-custom-api-token"),
+])
+def test_publisher_rejects_nested_credentials(tmp_path, monkeypatch, public_summary, field, secret):
+    from scripts.publish_gh_pages import _public_ai_summary
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-custom-api-token")
+    if field == "sections":
+        public_summary[field][0]["body"] += secret
+    else:
+        public_summary[field][0] += secret
+    summary = tmp_path / "input.json"
+    summary.write_text(json.dumps(public_summary), encoding="utf-8")
+    with pytest.raises(PublishError, match="敏感"):
+        _public_ai_summary(summary)
+
+
+def test_publisher_validates_nested_schema_and_publishes_only_decoded_fields(tmp_path, public_summary):
+    from scripts.publish_gh_pages import _public_ai_summary
+
+    summary = tmp_path / "input.json"
+    valid_json = json.dumps(public_summary, ensure_ascii=False)
+    summary.write_text('{"headline":"\\u0073k-1234567890abcd",' + valid_json[1:], encoding="utf-8")
+    assert json.loads(_public_ai_summary(summary)) == public_summary
+    assert b"1234567890abcd" not in _public_ai_summary(summary)
+
+    public_summary["sections"][0]["extra"] = "字段不属于分节公开结构"
+    summary.write_text(json.dumps(public_summary), encoding="utf-8")
+    with pytest.raises(PublishError, match="字段或长度"):
+        _public_ai_summary(summary)

@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from mfc._temporary import scratch_parent
-from mfc.ai_summary import PUBLIC_FIELDS, contains_private_text
+from mfc.ai_summary import PUBLIC_FIELDS, SCHEMA_VERSION, contains_private_text, valid_public_ai_summary
 
 if __package__:
     from .refresh_guard import (DEFAULT_MIN_HEALTHY, HEALTH_STATES, GuardError, _decode_object, _read_bounded,
@@ -95,14 +95,17 @@ def _public_ai_summary(path: Path) -> bytes:
     except ValueError as exc:
         raise PublishError("AI 总结须为有效的 UTF-8 JSON 对象") from exc
     api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
-    if contains_private_text(raw, api_key) or contains_private_text(json.dumps(payload, ensure_ascii=False), api_key):
+    if contains_private_text(raw, api_key) or contains_private_text(payload, api_key):
         raise PublishError("AI 总结包含敏感内容")
     version = payload.get("schema_version")
-    if type(version) is not int or version != 1:
-        raise PublishError("AI 总结 schema_version 须为 1")
+    if type(version) is not int or version != SCHEMA_VERSION:
+        raise PublishError(f"AI 总结 schema_version 须为 {SCHEMA_VERSION}")
     if set(payload).difference(PUBLIC_FIELDS):
         raise PublishError("AI 总结包含非公开字段")
-    return content
+    if not valid_public_ai_summary(payload):
+        raise PublishError("AI 总结字段或长度无效")
+    # 发布已验证的对象，避免把解析时被重复键覆盖的原始内容写入产物。
+    return (json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
 
 
 def publish_gh_pages(

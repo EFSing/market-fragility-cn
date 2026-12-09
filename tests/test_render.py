@@ -382,18 +382,57 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
     ai_el = soup.select_one("section#ai-summary")
     assert ai_el is not None
     assert ai_el.get("data-ai-status") == "ready"
-    assert "AI 每日白话总结" in ai_el.get_text()
-    assert "DeepSeek Reasoner Daily Brief" in ai_el.get_text()
-    assert "局部偏紧" in ai_el.select_one(".ai-badges").get_text()
-    assert "离线演练" in ai_el.select_one(".ai-badges").get_text()
-    assert re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} 北京时间", ai_el.select_one(".ai-meta").get_text())
-    assert ai_el.select_one('[data-ai-part="headline"] .ai-headline-text').get_text(strip=True)
-    assert len(ai_el.select('[data-ai-part="key-changes"] .ai-changes-list li')) >= 2
-    assert ai_el.select_one('[data-ai-part="upcoming-risks"] .ai-risks-text').get_text(strip=True)
-    assert len(ai_el.select('[data-ai-part="watch-checklist"] .ai-check-list li')) >= 2
-    assert "不构成投资建议" in ai_el.select_one(".ai-foot").get_text()
+    assert ai_el.get("aria-label") == "AI 每日深度研报"
+    assert "tone-orange" in (ai_el.get("class") or [])
+    head_el = ai_el.select_one(".ai-summary-head")
+    assert head_el is not None
+    assert "AI 每日深度研报" in head_el.get_text()
+    assert "DeepSeek Reasoner Daily Brief" in head_el.get_text()
 
-    # cached + stale_report + 私有字段隔离 + XSS 转义
+    badges_el = ai_el.select_one(".ai-badges")
+    regime_badge = badges_el.select_one(".ai-regime-badge")
+    assert regime_badge is not None and regime_badge.get_text(strip=True) == "转谨慎"
+    assert "tone-orange" in (regime_badge.get("class") or [])
+    verdict_tag = badges_el.select_one(".ai-verdict-tag")
+    assert verdict_tag is not None and verdict_tag.get_text(strip=True) == "局部偏紧"
+    assert "离线演练" in badges_el.get_text()
+
+    assert re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} 北京时间", ai_el.select_one(".ai-meta").get_text())
+    assert "对应数据基准日" in ai_el.select_one(".ai-meta").get_text()
+
+    headline_box = ai_el.select_one('.ai-headline-box[data-ai-part="headline"]')
+    assert headline_box is not None
+    assert "开篇定性" in headline_box.get_text()
+    assert "首次定档「转谨慎」" in headline_box.select_one('[data-ai-part="regime-tilt"]').get_text(strip=True)
+    assert headline_box.select_one(".ai-headline-text").get_text(strip=True)
+    stance_el = headline_box.select_one('.ai-stance[data-ai-part="stance"]')
+    assert stance_el is not None and "风险立场" in stance_el.get_text()
+    assert "风险预算" in stance_el.select_one(".ai-stance-text").get_text(strip=True)
+
+    cond_grid = ai_el.select_one(".ai-conditions-grid")
+    assert cond_grid is not None
+    down_card = cond_grid.select_one('.ai-cond-down[data-ai-part="downgrade-conditions"]')
+    up_card = cond_grid.select_one('.ai-cond-up[data-ai-part="upgrade-conditions"]')
+    assert down_card is not None and "↓ 降档 / 转松条件" in down_card.get_text()
+    assert up_card is not None and "↑ 升级 / 转紧条件" in up_card.get_text()
+    assert len(down_card.select(".ai-cond-list li")) >= 2
+    assert len(up_card.select(".ai-cond-list li")) >= 2
+
+    sec_cards = ai_el.select('.ai-sections-stack[data-ai-part="sections"] .ai-section-card')
+    assert len(sec_cards) == 3
+    assert [el.get("data-ai-section") for el in sec_cards] == ["funding", "equity_dark_pool", "credit_calendar"]
+    assert [el.select_one(".ai-sec-num").get_text(strip=True) for el in sec_cards] == ["01", "02", "03"]
+    for card in sec_cards:
+        assert card.select_one(".ai-sec-title").get_text(strip=True)
+        assert len(card.select_one(".ai-sec-body").get_text(strip=True)) >= 60
+
+    caveats_el = ai_el.select_one('.ai-caveats[data-ai-part="data-caveats"]')
+    assert caveats_el is not None
+    assert caveats_el.get_text(" ", strip=True).startswith("数据时差与边界：")
+    assert "离线研报演练" in caveats_el.get_text()
+    assert "不构成任何投资或买卖建议" in ai_el.select_one('.ai-foot[data-ai-part="disclaimer"]').get_text()
+
+    # cached + stale_report + off_peak + verdict_tag 与 regime_label 去重 + 私有字段隔离 + XSS 转义
     mutated = deepcopy(fixture_build.view_model)
     payload = '</script><img src=x onerror="alert(1)">'
     mutated["ai_summary"].update({
@@ -401,23 +440,47 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
         "status_zh": "沿用缓存",
         "trigger": "alert_upgrade",
         "trigger_zh": "告警升级加更",
+        "verdict_tag": "转谨慎",
+        "regime_tilt": f"维持「转谨慎」，向「中性」边界倾斜 {payload}",
+        "stance_zh": f"控制杠杆并保留尾部对冲 {payload}",
         "stale_report": True,
         "off_peak": True,
         "headline": f"资金面观察 {payload}",
+        "downgrade_conditions": [f"连续三次低于 +3bp {payload}"],
+        "upgrade_conditions": [f"连续三次高于 +5bp {payload}"],
+        "data_caveats": f"信用数据滞后一日 {payload}",
         "reasoning_content": "INTERNAL_CHAIN_OF_THOUGHT_SECRET",
         "api_key": "sk-secret-key-should-never-render",
     })
+    mutated["ai_summary"]["sections"][0]["body"] = f"隔夜利差回落 {payload}"
     cached_html = render_dashboard_html(mutated)
     cached_soup = BeautifulSoup(cached_html, "html.parser")
     cached_ai = cached_soup.select_one("#ai-summary")
     assert cached_ai.get("data-ai-status") == "cached"
+    assert cached_ai.select_one(".ai-verdict-tag") is None
     badges_txt = cached_ai.select_one(".ai-badges").get_text(" ", strip=True)
-    assert "沿用缓存" in badges_txt and "报告已超 36 小时" in badges_txt and "告警升级加更" in badges_txt
+    assert "转谨慎" in badges_txt and "沿用缓存" in badges_txt
+    assert "报告已超 36 小时" in badges_txt and "告警升级加更" in badges_txt
     assert "低谷时段生成" in cached_ai.select_one(".ai-meta").get_text()
     assert "<img" not in cached_html and payload not in cached_html
     cached_visible = cached_ai.get_text(" ", strip=True)
     assert "INTERNAL_CHAIN_OF_THOUGHT_SECRET" not in cached_visible
     assert "sk-secret-key-should-never-render" not in cached_visible
+
+    # 防御性空值处理：缺失可选字段不报错且不渲染 None / undefined
+    sparse = deepcopy(fixture_build.view_model)
+    sparse["ai_summary"] = {
+        "schema_version": 2,
+        "status": "ready",
+        "tone": "yellow",
+        "headline": "精简快照测试：仅提供开篇定性。",
+    }
+    sparse_soup = BeautifulSoup(render_dashboard_html(sparse), "html.parser")
+    sparse_ai = sparse_soup.select_one("#ai-summary")
+    assert sparse_ai is not None and sparse_ai.get("data-ai-status") == "ready"
+    assert sparse_ai.select_one(".ai-caveats") is None
+    assert sparse_ai.select_one(".ai-stance") is None
+    assert not re.search(r"\b(?:None|undefined|null)\b", sparse_ai.get_text(" ", strip=True))
 
     # unconfigured 状态：温和待配置密钥占位卡，无红框
     unconf = deepcopy(fixture_build.view_model)
@@ -427,16 +490,23 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
         "status_zh": "待配置密钥",
         "trigger": "no_api_key",
         "trigger_zh": "未配置总结服务",
+        "tone": None,
+        "regime_label": None,
+        "regime_tilt": None,
+        "verdict_tag": None,
+        "stance_zh": None,
         "headline": None,
-        "key_changes": [],
-        "upcoming_risks": None,
-        "watch_checklist": [],
+        "sections": [],
+        "downgrade_conditions": [],
+        "upgrade_conditions": [],
+        "data_caveats": None,
     }
     unconf_soup = BeautifulSoup(render_dashboard_html(unconf), "html.parser")
     unconf_ai = unconf_soup.select_one("#ai-summary")
     assert unconf_ai.get("data-ai-status") == "unconfigured"
     assert "tone-gray" in unconf_ai["class"] and "tone-red" not in unconf_ai["class"]
     assert "待配置密钥" in unconf_ai.get_text() and "DEEPSEEK_API_KEY" in unconf_ai.get_text()
+    assert not re.search(r"\b(?:None|undefined|null)\b", unconf_ai.get_text(" ", strip=True))
 
     # unavailable 状态：温和灰态占位卡
     unavail = deepcopy(unconf)
@@ -452,6 +522,7 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
     assert "tone-gray" in unavail_ai["class"]
     assert "等待低谷时段" in unavail_ai.get_text()
     assert "低谷半价窗口" in unavail_ai.get_text()
+    assert not re.search(r"\b(?:None|undefined|null)\b", unavail_ai.get_text(" ", strip=True))
 
 
 def test_dark_pool_module_facts_tags_and_dual_axis_chart(fixture_build):

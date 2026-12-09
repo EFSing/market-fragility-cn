@@ -78,13 +78,25 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.deepEqual(desktopLayoutAudit.narrowHeadings, [], `桌面端卡片标题被挤压 (<135px): ${JSON.stringify(desktopLayoutAudit.narrowHeadings)}`);
     assert.ok(desktopLayoutAudit.tagRight <= desktopLayoutAudit.bandRight + 0.5, `桌面端 .summary-band .micro-tag 溢出右边界: ${JSON.stringify(desktopLayoutAudit)}`);
 
-    // AI 每日白话总结面板（桌面端 1440x900）：可见、4 段内容齐全、零溢出、零标题挤压
+    // AI 每日深度研报面板（桌面端 1440x900，Schema v2）：可见、双栏改判卡等高并排、3 节正文齐全、零溢出、零标题挤压
     const desktopAiAudit = await page.evaluate(() => {
       const panel = document.getElementById('ai-summary');
       const headMain = panel?.querySelector('.ai-head-main');
       const h3 = panel?.querySelector('.ai-title-row h3');
       const h3Rect = h3?.getBoundingClientRect();
-      const parts = ['headline', 'key-changes', 'upcoming-risks', 'watch-checklist'].map((key) => {
+      const regimeBadge = panel?.querySelector('.ai-regime-badge')?.textContent?.trim() || '';
+      const downEl = panel?.querySelector('.ai-cond-down');
+      const upEl = panel?.querySelector('.ai-cond-up');
+      const downRect = downEl?.getBoundingClientRect();
+      const upRect = upEl?.getBoundingClientRect();
+      const sections = Array.from(panel?.querySelectorAll('.ai-section-card') || []).map((card) => ({
+        id: card.dataset.aiSection || '',
+        num: card.querySelector('.ai-sec-num')?.textContent?.trim() || '',
+        title: card.querySelector('.ai-sec-title')?.textContent?.trim() || '',
+        bodyLen: (card.querySelector('.ai-sec-body')?.textContent?.trim() || '').length,
+        h: Math.round(card.getBoundingClientRect().height || 0),
+      }));
+      const parts = ['headline', 'regime-tilt', 'stance', 'downgrade-conditions', 'upgrade-conditions', 'sections', 'data-caveats', 'disclaimer'].map((key) => {
         const el = panel?.querySelector(`[data-ai-part="${key}"]`);
         return {
           key,
@@ -95,18 +107,38 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       return {
         exists: Boolean(panel),
         status: panel?.dataset.aiStatus || '',
+        h3Text: h3?.textContent?.trim() || '',
+        regimeBadge,
         panelH: Math.round(panel?.getBoundingClientRect().height || 0),
         overflowX: panel ? panel.scrollWidth > panel.clientWidth + 1 : true,
         headMainW: Math.round(headMain?.getBoundingClientRect().width || 0),
         h3W: Math.round(h3Rect?.width || 0),
         h3H: Math.round(h3Rect?.height || 0),
+        condSideBySide: Boolean(
+          downRect && upRect
+          && Math.abs(downRect.top - upRect.top) <= 4
+          && upRect.left >= downRect.right - 2
+          && Math.abs(downRect.height - upRect.height) <= 4
+        ),
+        downItems: downEl?.querySelectorAll('.ai-cond-list li').length || 0,
+        upItems: upEl?.querySelectorAll('.ai-cond-list li').length || 0,
+        sections,
         parts,
       };
     });
-    assert.ok(desktopAiAudit.exists && desktopAiAudit.panelH > 120, `桌面端 #ai-summary 未正常显示: ${JSON.stringify(desktopAiAudit)}`);
+    assert.ok(desktopAiAudit.exists && desktopAiAudit.panelH > 200, `桌面端 #ai-summary 未正常显示: ${JSON.stringify(desktopAiAudit)}`);
     assert.equal(desktopAiAudit.status, 'ready', `演练模式 #ai-summary 状态异常: ${desktopAiAudit.status}`);
+    assert.equal(desktopAiAudit.h3Text, 'AI 每日深度研报', `桌面端 #ai-summary 主标题异常: ${desktopAiAudit.h3Text}`);
+    assert.equal(desktopAiAudit.regimeBadge, '转谨慎', `桌面端 #ai-summary 定档徽章异常: ${desktopAiAudit.regimeBadge}`);
     assert.equal(desktopAiAudit.overflowX, false, `桌面端 #ai-summary 发生横向溢出: ${JSON.stringify(desktopAiAudit)}`);
-    assert.ok(desktopAiAudit.headMainW >= 200 && desktopAiAudit.h3W >= 100 && desktopAiAudit.h3H <= 32, `桌面端 #ai-summary 标题被挤压: ${JSON.stringify(desktopAiAudit)}`);
+    assert.ok(desktopAiAudit.headMainW >= 200 && desktopAiAudit.h3W >= 100 && desktopAiAudit.h3H <= 34, `桌面端 #ai-summary 标题被挤压: ${JSON.stringify(desktopAiAudit)}`);
+    assert.equal(desktopAiAudit.condSideBySide, true, `桌面端 #ai-summary 双向改判双栏卡未等高并排: ${JSON.stringify(desktopAiAudit)}`);
+    assert.ok(desktopAiAudit.downItems >= 2 && desktopAiAudit.upItems >= 2, `桌面端 #ai-summary 改判条件条目不足: ${JSON.stringify(desktopAiAudit)}`);
+    assert.deepEqual(desktopAiAudit.sections.map((s) => s.id), ['funding', 'equity_dark_pool', 'credit_calendar'], `桌面端 #ai-summary 三节顺序异常: ${JSON.stringify(desktopAiAudit.sections)}`);
+    assert.deepEqual(desktopAiAudit.sections.map((s) => s.num), ['01', '02', '03'], `桌面端 #ai-summary 三节编号异常: ${JSON.stringify(desktopAiAudit.sections)}`);
+    for (const sec of desktopAiAudit.sections) {
+      assert.ok(sec.title.length > 0 && sec.bodyLen >= 60 && sec.h > 40, `桌面端 #ai-summary 分节内容异常: ${JSON.stringify(sec)}`);
+    }
     for (const part of desktopAiAudit.parts) {
       assert.ok(part.text.length > 0 && part.h > 0, `桌面端 #ai-summary 缺少或隐藏段 ${part.key}: ${JSON.stringify(part)}`);
     }
@@ -812,10 +844,15 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
         const aiHeadMain = aiPanel?.querySelector('.ai-head-main');
         const aiH3 = aiPanel?.querySelector('.ai-title-row h3');
         const aiH3Rect = aiH3?.getBoundingClientRect();
-        const aiPartsOk = ['headline', 'key-changes', 'upcoming-risks', 'watch-checklist'].every((key) => {
+        const aiPartsOk = ['headline', 'regime-tilt', 'stance', 'downgrade-conditions', 'upgrade-conditions', 'sections', 'data-caveats', 'disclaimer'].every((key) => {
           const el = aiPanel?.querySelector(`[data-ai-part="${key}"]`);
           return Boolean(el && el.textContent.trim() && el.getBoundingClientRect().height > 0);
         });
+        const aiSectionsCount = Array.from(aiPanel?.querySelectorAll('.ai-section-card') || [])
+          .filter((el) => el.textContent.trim().length > 60 && el.getBoundingClientRect().height > 40).length;
+        const aiDownRect = aiPanel?.querySelector('.ai-cond-down')?.getBoundingClientRect();
+        const aiUpRect = aiPanel?.querySelector('.ai-cond-up')?.getBoundingClientRect();
+        const aiCondStacked = Boolean(aiDownRect && aiUpRect && aiUpRect.top >= aiDownRect.bottom - 2);
         const aiOverflow = aiPanel ? aiPanel.scrollWidth > aiPanel.clientWidth + 1 : true;
         const aiHeadMainW = Math.round(aiHeadMain?.getBoundingClientRect().width || 0);
         const aiH3W = Math.round(aiH3Rect?.width || 0);
@@ -837,6 +874,8 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
           widePills,
           cftcYTitle,
           aiPartsOk,
+          aiSectionsCount,
+          aiCondStacked,
           aiOverflow,
           aiHeadMainW,
           aiH3W,
@@ -872,9 +911,11 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
         `${label} 表格内状态胶囊被拉伸 (>140px): ${JSON.stringify(audit.widePills)}`
       );
       assert.equal(audit.cftcYTitle, '', `${label} CFTC 热力图窄屏未隐藏冗余 Y 轴标题: ${audit.cftcYTitle}`);
-      assert.equal(audit.aiPartsOk, true, `${label} #ai-summary 4 段内容显示异常`);
+      assert.equal(audit.aiPartsOk, true, `${label} #ai-summary v2 结构段落显示异常`);
+      assert.equal(audit.aiSectionsCount, 3, `${label} #ai-summary 3 节正文显示不全: ${audit.aiSectionsCount}`);
+      assert.equal(audit.aiCondStacked, true, `${label} #ai-summary 双向改判卡在 <=720px 未堆叠为单列`);
       assert.equal(audit.aiOverflow, false, `${label} #ai-summary 出现横向溢出`);
-      assert.ok(audit.aiHeadMainW >= 180 && audit.aiH3W >= 100 && audit.aiH3H <= 32, `${label} #ai-summary 标题被挤压: headMainW=${audit.aiHeadMainW}, h3W=${audit.aiH3W}, h3H=${audit.aiH3H}`);
+      assert.ok(audit.aiHeadMainW >= 180 && audit.aiH3W >= 100 && audit.aiH3H <= 34, `${label} #ai-summary 标题被挤压: headMainW=${audit.aiHeadMainW}, h3W=${audit.aiH3W}, h3H=${audit.aiH3H}`);
       assert.ok(Number.isFinite(audit.dixYMax) && audit.dixYMax < 100, `${label} DIX 左轴范围异常: ${audit.dixYMax}`);
       assert.equal(audit.dixY2Fixed, true, `${label} DIX 右轴未锁定 fixedrange`);
       assert.ok(audit.dixMarginR >= 48, `${label} DIX 窄屏右边距不足以显示右轴刻度: ${audit.dixMarginR}`);
@@ -887,16 +928,23 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     await mobile.page.waitForTimeout(300);
     await runMobileGeometryAudit(mobile.page, '移动端 360x800');
 
-    // 768x1024 平板端零溢出与卡片标题宽度审计
+    // 768x1024 平板端零溢出、卡片标题宽度与 AI 研报双栏条件卡审计
     await mobile.page.setViewportSize({ width: 768, height: 1024 });
     await mobile.page.waitForTimeout(300);
     await assertNoHorizontalOverflow(mobile.page, '平板端 768x1024');
-    const tabletNarrowHeadings = await mobile.page.evaluate(() =>
-      Array.from(document.querySelectorAll('.metric-card'))
+    const tabletAudit = await mobile.page.evaluate(() => {
+      const narrowHeadings = Array.from(document.querySelectorAll('.metric-card'))
         .map((c) => ({ id: c.dataset.cardId, w: Math.round(c.querySelector('.card-heading h4')?.getBoundingClientRect().width || 0) }))
-        .filter((item) => item.w < 135)
-    );
-    assert.deepEqual(tabletNarrowHeadings, [], `平板端 768x1024 卡片标题宽度 < 135px: ${JSON.stringify(tabletNarrowHeadings)}`);
+        .filter((item) => item.w < 135);
+      const downRect = document.querySelector('#ai-summary .ai-cond-down')?.getBoundingClientRect();
+      const upRect = document.querySelector('#ai-summary .ai-cond-up')?.getBoundingClientRect();
+      const aiCondSideBySide = Boolean(
+        downRect && upRect && Math.abs(downRect.top - upRect.top) <= 4 && upRect.left >= downRect.right - 2
+      );
+      return { narrowHeadings, aiCondSideBySide };
+    });
+    assert.deepEqual(tabletAudit.narrowHeadings, [], `平板端 768x1024 卡片标题宽度 < 135px: ${JSON.stringify(tabletAudit.narrowHeadings)}`);
+    assert.equal(tabletAudit.aiCondSideBySide, true, '平板端 768x1024 #ai-summary 双向改判卡应保持双栏并排');
 
     await mobile.page.setViewportSize({ width: 390, height: 844 });
     await mobile.page.waitForTimeout(250);

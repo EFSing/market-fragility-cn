@@ -52,6 +52,11 @@ _DIX_REGIME_TAG_CLS = {
     "承接偏弱": "is-warn",
     "承接疲弱": "is-hard",
 }
+_AI_SECTION_TAG_ZH = {
+    "funding": "资金面",
+    "equity_dark_pool": "股市与暗池",
+    "credit_calendar": "信用与日历",
+}
 _DISPLAY_EN_OVERRIDES = {
     "WTREGEN": "Treasury General Account (Weekly Avg)",
     "WRESBAL": "Bank Reserves with Fed (Weekly Avg)",
@@ -1176,13 +1181,16 @@ def _render_ai_summary(ai: Mapping | None) -> str:
     trigger_zh = str(ai.get("trigger_zh") or "").strip()
     status_zh = str(ai.get("status_zh") or "").strip()
     headline = str(ai.get("headline") or "").strip()
-    disclaimer = str(ai.get("disclaimer_zh") or "本摘要由模型根据看板快照整理，仅供数据研究参考，不构成投资建议。").strip()
+    disclaimer = str(
+        ai.get("disclaimer_zh")
+        or "本总结基于公开市场脆弱性数据整理，衡量系统容错缓冲而非涨跌预测，仅供数据研究参考，不构成任何投资或买卖建议。"
+    ).strip()
 
     head_left = (
         '<div class="ai-head-main">'
         '<div class="ai-title-row">'
         '<span class="ai-mark" aria-hidden="true"></span>'
-        '<h3>AI 每日白话总结</h3>'
+        '<h3>AI 每日深度研报</h3>'
         '<span class="ai-en">DeepSeek Reasoner Daily Brief</span>'
         '</div>'
         '</div>'
@@ -1190,25 +1198,44 @@ def _render_ai_summary(ai: Mapping | None) -> str:
 
     if status in {"ready", "cached"} and headline:
         tone = _tone(ai.get("tone"))
+        regime_label = str(ai.get("regime_label") or "").strip()
+        regime_tilt = str(ai.get("regime_tilt") or "").strip()
         verdict_tag = str(ai.get("verdict_tag") or "").strip()
+        stance_zh = str(ai.get("stance_zh") or "").strip()
+        data_caveats = str(ai.get("data_caveats") or "").strip()
         as_of = str(ai.get("as_of") or "—").strip()
         model_name = str(ai.get("model") or "deepseek-reasoner").strip()
         gen_time = _fmt_iso_minute(ai.get("generated_at_beijing"), "北京时间")
         off_peak = bool(ai.get("off_peak"))
         stale_report = bool(ai.get("stale_report"))
-        key_changes = [
-            str(item).strip() for item in (ai.get("key_changes") or ())
+
+        raw_down = ai.get("downgrade_conditions")
+        downgrade_conditions = [
+            item.strip() for item in (raw_down if isinstance(raw_down, (list, tuple)) else ())
             if isinstance(item, str) and item.strip()
         ]
-        upcoming_risks = str(ai.get("upcoming_risks") or "").strip()
-        watch_checklist = [
-            str(item).strip() for item in (ai.get("watch_checklist") or ())
+        raw_up = ai.get("upgrade_conditions")
+        upgrade_conditions = [
+            item.strip() for item in (raw_up if isinstance(raw_up, (list, tuple)) else ())
             if isinstance(item, str) and item.strip()
         ]
+        raw_sections = ai.get("sections")
+        sections: list[tuple[str, str, str]] = []
+        if isinstance(raw_sections, (list, tuple)):
+            for item in raw_sections:
+                if not isinstance(item, Mapping):
+                    continue
+                sec_id = str(item.get("id") or "").strip()
+                sec_title = str(item.get("title") or "").strip()
+                sec_body = str(item.get("body") or "").strip()
+                if sec_title or sec_body:
+                    sections.append((sec_id, sec_title or _AI_SECTION_TAG_ZH.get(sec_id, "深度分析"), sec_body))
 
         badge_parts = []
-        if verdict_tag:
-            badge_parts.append(_badge(verdict_tag, tone))
+        if regime_label:
+            badge_parts.append(f'<span class="badge tone-{tone} ai-regime-badge">{_e(regime_label)}</span>')
+        if verdict_tag and verdict_tag != regime_label:
+            badge_parts.append(f'<span class="micro-tag ai-verdict-tag">{_e(verdict_tag)}</span>')
         if trigger_zh:
             trig_cls = "is-warn" if trigger == "alert_upgrade" else "is-accent"
             badge_parts.append(f'<span class="micro-tag {trig_cls}">{_e(trigger_zh)}</span>')
@@ -1225,86 +1252,134 @@ def _render_ai_summary(ai: Mapping | None) -> str:
         if off_peak:
             meta_parts.append('<span class="ai-offpeak-chip">低谷时段生成</span>')
 
-        changes_li = "".join(
-            f'<li><span class="ai-step-num">{idx}</span><span class="ai-item-text">{_e(text)}</span></li>'
-            for idx, text in enumerate(key_changes, start=1)
+        tilt_html = (
+            f'<span class="ai-regime-tilt" data-ai-part="regime-tilt">{_e(regime_tilt)}</span>'
+            if regime_tilt else ""
         )
-        changes_body = (
-            f'<ol class="ai-changes-list">{changes_li}</ol>'
-            if changes_li else '<p class="ai-empty-note">当前周期暂无突出异动摘要。</p>'
+        stance_html = (
+            '<div class="ai-stance" data-ai-part="stance">'
+            '<span class="ai-stance-tag">风险立场</span>'
+            f'<span class="ai-stance-text">{_e(stance_zh)}</span>'
+            '</div>'
+            if stance_zh else ""
         )
 
-        risks_text = upcoming_risks or "未来 1–2 周暂无突出集中节点，继续跟踪常规国债结算与隔夜融资变化。"
-
-        check_li = "".join(
-            f'<li><span class="ai-check-box" aria-hidden="true"></span><span class="ai-item-text">{_e(text)}</span></li>'
-            for text in watch_checklist
+        down_body = (
+            '<ul class="ai-cond-list">'
+            + "".join(
+                f'<li><span class="ai-cond-dot" aria-hidden="true"></span>'
+                f'<span class="ai-item-text">{_e(text)}</span></li>'
+                for text in downgrade_conditions
+            )
+            + '</ul>'
+            if downgrade_conditions else '<p class="ai-empty-note">暂无补充降档条件。</p>'
         )
-        check_body = (
-            f'<ul class="ai-check-list">{check_li}</ul>'
-            if check_li else '<p class="ai-empty-note">暂无补充观察项。</p>'
+        up_body = (
+            '<ul class="ai-cond-list">'
+            + "".join(
+                f'<li><span class="ai-cond-dot" aria-hidden="true"></span>'
+                f'<span class="ai-item-text">{_e(text)}</span></li>'
+                for text in upgrade_conditions
+            )
+            + '</ul>'
+            if upgrade_conditions else '<p class="ai-empty-note">暂无补充升级条件。</p>'
+        )
+
+        sec_cards = []
+        for idx, (sec_id, sec_title, sec_body) in enumerate(sections, start=1):
+            domain_tag = _AI_SECTION_TAG_ZH.get(sec_id, "")
+            domain_html = f'<span class="ai-sec-tag">{_e(domain_tag)}</span>' if domain_tag else ""
+            sec_attr = f' data-ai-section="{_e(sec_id)}"' if sec_id else ""
+            body_html = f'<p class="ai-sec-body">{_e(sec_body)}</p>' if sec_body else ""
+            sec_cards.append(
+                f'<article class="ai-section-card"{sec_attr}>'
+                '<div class="ai-sec-head">'
+                '<div class="ai-sec-title-wrap">'
+                f'<span class="ai-sec-num">{idx:02d}</span>'
+                f'<h4 class="ai-sec-title">{_e(sec_title)}</h4>'
+                '</div>'
+                f'{domain_html}'
+                '</div>'
+                f'{body_html}'
+                '</article>'
+            )
+        sections_html = (
+            f'<div class="ai-sections-stack" data-ai-part="sections">{"".join(sec_cards)}</div>'
+            if sec_cards else '<div class="ai-sections-stack" data-ai-part="sections"><p class="ai-empty-note">当前周期暂无分节深度分析。</p></div>'
+        )
+
+        caveats_html = (
+            '<div class="ai-caveats" data-ai-part="data-caveats">'
+            f'<strong>数据时差与边界：</strong><span>{_e(data_caveats)}</span>'
+            '</div>'
+            if data_caveats else ""
         )
 
         return (
             f'<section class="module ai-summary-panel tone-{tone}" id="ai-summary" '
-            f'data-ai-status="{_e(status)}" aria-label="AI 每日白话总结">'
-            '<div class="ai-header">'
+            f'data-ai-status="{_e(status)}" aria-label="AI 每日深度研报">'
+            '<div class="ai-summary-head">'
             f'{head_left}'
             f'<div class="ai-badges">{"".join(badge_parts)}</div>'
             '</div>'
             f'<div class="ai-meta tabular">{"".join(meta_parts)}</div>'
             '<div class="ai-body">'
-            '<div class="ai-headline" data-ai-part="headline">'
-            '<div class="ai-kicker">一句话定性</div>'
+            '<div class="ai-headline-box" data-ai-part="headline">'
+            f'<div class="ai-headline-top"><span class="ai-kicker">开篇定性</span>{tilt_html}</div>'
             f'<p class="ai-headline-text">{_e(headline)}</p>'
+            f'{stance_html}'
             '</div>'
-            '<div class="ai-block ai-changes" data-ai-part="key-changes">'
-            '<h4 class="ai-block-title">最值得盯的关键变化</h4>'
-            f'{changes_body}'
+            '<div class="ai-conditions-grid" data-ai-part="conditions">'
+            '<div class="ai-cond-card ai-cond-down" data-ai-part="downgrade-conditions">'
+            '<div class="ai-cond-head">'
+            '<span class="ai-cond-badge">↓ 降档 / 转松条件</span>'
+            '<span class="ai-cond-hint">满足门槛可转松</span>'
             '</div>'
-            '<div class="ai-bottom-grid">'
-            '<div class="ai-block ai-risks" data-ai-part="upcoming-risks">'
-            '<h4 class="ai-block-title">未来 1–2 周重点防什么</h4>'
-            f'<p class="ai-risks-text">{_e(risks_text)}</p>'
+            f'{down_body}'
             '</div>'
-            '<div class="ai-block ai-checklist" data-ai-part="watch-checklist">'
-            '<h4 class="ai-block-title">白话观察清单</h4>'
-            f'{check_body}'
+            '<div class="ai-cond-card ai-cond-up" data-ai-part="upgrade-conditions">'
+            '<div class="ai-cond-head">'
+            '<span class="ai-cond-badge">↑ 升级 / 转紧条件</span>'
+            '<span class="ai-cond-hint">触发门槛应转紧</span>'
+            '</div>'
+            f'{up_body}'
             '</div>'
             '</div>'
+            f'{sections_html}'
+            f'{caveats_html}'
             '</div>'
-            f'<div class="ai-foot"><span>{_e(disclaimer)}</span></div>'
+            f'<div class="ai-foot" data-ai-part="disclaimer"><span>{_e(disclaimer)}</span></div>'
             '</section>'
         )
 
     if status == "unconfigured":
         return (
             '<section class="module ai-summary-panel is-placeholder tone-gray" id="ai-summary" '
-            'data-ai-status="unconfigured" aria-label="AI 每日白话总结">'
-            '<div class="ai-header">'
+            'data-ai-status="unconfigured" aria-label="AI 每日深度研报">'
+            '<div class="ai-summary-head">'
             f'{head_left}'
             '<div class="ai-badges"><span class="micro-tag">待配置密钥</span></div>'
             '</div>'
             '<div class="ai-placeholder-body">'
             '<p>配置 <code>DEEPSEEK_API_KEY</code> 后，系统将在 DeepSeek 低谷半价时段'
-            '（早盘后 07:00–08:55、晚间 22:00–23:55 北京时间，以及低谷告警升级时）自动生成直白的每日总结。</p>'
-            '<p>总结生成与页面每小时刷新完全解耦、零阻塞；未配置密钥时，全站量化指标与交互图表照常运行。</p>'
+            '（早盘后 07:00–08:55、晚间 22:00–23:55 北京时间，以及低谷告警升级时）自动生成每日深度白话研报。</p>'
+            '<p>研报生成与页面每小时刷新完全解耦、零阻塞；未配置密钥时，全站量化指标与交互图表照常运行。</p>'
             '</div>'
             '</section>'
         )
 
     tag_label = trigger_zh or status_zh or "总结暂不可用"
     if trigger == "disabled":
-        note = "当前构建已暂停 AI 总结调用且暂无可沿用的历史报告；重新启用后将在下一个低谷半价窗口自动生成，全站量化数据不受影响。"
+        note = "当前构建已暂停 AI 深度研报调用且暂无可沿用的历史报告；重新启用后将在下一个低谷半价窗口自动生成，全站量化数据不受影响。"
     elif trigger in {"peak_hours", "outside_schedule"}:
-        note = "当前处于非定时汇总时段且暂无可沿用的历史报告；系统将在下一个低谷半价窗口（07:00–08:55 或 22:00–23:55 北京时间）自动生成直白总结。"
+        note = "当前处于非定时汇总时段且暂无可沿用的历史报告；系统将在下一个低谷半价窗口（07:00–08:55 或 22:00–23:55 北京时间）自动生成深度研报。"
     else:
-        note = "当前 AI 总结暂不可用且暂无可沿用的历史缓存；系统将在下一个低谷半价窗口（07:00–08:55 或 22:00–23:55 北京时间）自动重试，全站量化数据不受影响。"
+        note = "当前 AI 深度研报暂不可用且暂无可沿用的历史缓存；系统将在下一个低谷半价窗口（07:00–08:55 或 22:00–23:55 北京时间）自动重试，全站量化数据不受影响。"
 
     return (
         '<section class="module ai-summary-panel is-placeholder tone-gray" id="ai-summary" '
-        'data-ai-status="unavailable" aria-label="AI 每日白话总结">'
-        '<div class="ai-header">'
+        'data-ai-status="unavailable" aria-label="AI 每日深度研报">'
+        '<div class="ai-summary-head">'
         f'{head_left}'
         f'<div class="ai-badges"><span class="micro-tag">{_e(tag_label)}</span></div>'
         '</div>'
