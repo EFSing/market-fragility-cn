@@ -140,7 +140,8 @@ def _health_table(health):
             "status_zh": row.status.label_zh, "color": _COLORS[row.status],
             "observation_date": row.observation_date, "fetched_at": row.fetched_at,
             "checked_at": row.checked_at, "delay_days": row.delay_days,
-            "issue_zh": _issue_label(row), "diagnostic": row.error,
+            # 采集异常详情保留在本地健康状态中。
+            "issue_zh": _issue_label(row), "diagnostic": None,
         })
     summary = {status.value: sum(row.status == status for row in health.values()) for status in SourceStatus}
     return {"summary": summary, "total": len(rows), "rows": rows}

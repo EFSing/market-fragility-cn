@@ -10,6 +10,7 @@ dist_dir="$app_dir/dist"
 dry_run=${DRY_RUN:-0}
 fixture=${MFCN_BUILD_FIXTURE:-0}
 retry_enabled=${MFCN_RETRY_ENABLED:-1}
+archive_enabled=${MFCN_GDRIVE_ARCHIVE_ENABLED-0}
 min_live=${MFCN_MIN_LIVE_OR_CACHED:-10}
 retry_limit=${MFCN_RETRY_MAX_ATTEMPTS:-3}
 retry_budget=${MFCN_RETRY_RUN_BUDGET_SECONDS:-780}
@@ -27,6 +28,10 @@ if [[ ! -x "$python" ]]; then
 fi
 if ! command -v flock >/dev/null; then
     log '未找到 flock，请安装 util-linux。'
+    exit 1
+fi
+if [[ ! "$archive_enabled" =~ ^[01]$ ]]; then
+    log 'MFCN_GDRIVE_ARCHIVE_ENABLED 只允许设为 0 或 1。'
     exit 1
 fi
 if [[ ! "$dry_run" =~ ^[01]$ || ! "$fixture" =~ ^[01]$ || ! "$retry_enabled" =~ ^[01]$ ||
@@ -84,7 +89,8 @@ elif [[ "$dry_run" == 0 && "$retry_enabled" == 1 ]]; then
     fi
 fi
 
-build_args=(--output "$html" --data-dir "$data_dir" --ai-summary-output "$work/ai-summary.json")
+build_args=(--output "$html" --data-dir "$data_dir" --ai-summary-output "$work/ai-summary.json"
+            --snapshot-output "$work/daily-snapshot.json")
 guard_args=(--html "$html" --min-live-or-cached "$min_live")
 publish_args=(--html "$html" --min-live-or-cached "$min_live" --branch "${MFCN_PUBLISH_BRANCH:-gh-pages}")
 if [[ -n "${MFCN_REMOTE_URL:-}" ]]; then
@@ -142,8 +148,29 @@ if [[ -f "$work/ai-summary.json" ]]; then
 fi
 "$python" -m scripts.publish_gh_pages "${publish_args[@]}"
 if [[ "$dry_run" == 1 ]]; then
-    mv -f -- "$html" "$dist_dir/index.dry-run.html"
+    published_html="$dist_dir/index.dry-run.html"
 else
-    mv -f -- "$html" "$dist_dir/index.html"
+    published_html="$dist_dir/index.html"
+fi
+mv -f -- "$html" "$published_html"
+if [[ "$archive_enabled" == 1 ]]; then
+    archive_args=(--data-dir "$data_dir" --html "$published_html" --ai-summary "$work/ai-summary.json"
+                  --snapshot "$work/daily-snapshot.json")
+    if [[ "$dry_run" == 1 ]]; then
+        archive_args+=(--dry-run)
+    fi
+    archive_command=("$python" -m scripts.archive_gdrive "${archive_args[@]}")
+    if [[ -n "${INVOCATION_ID:-}" ]]; then
+        # 在 systemd 的 15 分钟硬时限之前留出日志与退出时间。
+        archive_seconds=$((890 - SECONDS))
+        if (( archive_seconds <= 0 )); then
+            log 'Google Drive 归档警告。即将达到服务时限，页面已完成发布或干跑，本次跳过归档。'
+            exit 0
+        fi
+        archive_command=(timeout --kill-after=2s "${archive_seconds}s" "${archive_command[@]}")
+    fi
+    if ! "${archive_command[@]}"; then
+        log 'Google Drive 归档警告。研究归档失败，页面已完成发布或干跑。'
+    fi
 fi
 log '本次构建完成。'

@@ -23,12 +23,12 @@ _state_lock = RLock()
 
 
 @contextmanager
-def atomic_text(path: Path):
+def _atomic_file(path: Path, **options):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
         with NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="", dir=path.parent,
+            dir=path.parent, **options,
             prefix=f".{path.name}.", suffix=".tmp", delete=False,
         ) as file:
             temporary = Path(file.name)
@@ -39,6 +39,14 @@ def atomic_text(path: Path):
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def atomic_text(path: Path):
+    return _atomic_file(path, mode="w", encoding="utf-8", newline="")
+
+
+def atomic_binary(path: Path):
+    return _atomic_file(path, mode="wb")
 
 
 class StateStore:

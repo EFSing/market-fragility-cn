@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from ._fixture import build_fixture_inputs
 from ._temporary import scratch_parent
 from .ai_summary import build_ai_summary, to_public_ai_summary
+from .gdrive_archive import build_research_snapshot
 from .health import HealthRegistry, result
 from .http_client import HttpClient
 from .metrics import DashboardMetrics, MetricsInputs, evaluate_dashboard
@@ -177,7 +178,8 @@ def _write_json(output, payload):
         file.write("\n")
 
 
-def _build(output, store, as_of, inputs, fixture, save_state, ai_summary_output, force_ai_summary, enable_ai_summary):
+def _build(output, store, as_of, inputs, fixture, save_state, ai_summary_output, snapshot_output,
+           force_ai_summary, enable_ai_summary):
     from .render import render_dashboard_html
 
     health = HealthRegistry(store)
@@ -210,6 +212,8 @@ def _build(output, store, as_of, inputs, fixture, save_state, ai_summary_output,
     ))
     if ai_summary_output is not None:
         _write_json(ai_summary_output, model["ai_summary"])
+    if snapshot_output is not None:
+        _write_json(snapshot_output, build_research_snapshot(model))
     if output.suffix.casefold() == ".json":
         _write_json(output, model)
     else:
@@ -221,7 +225,7 @@ def _build(output, store, as_of, inputs, fixture, save_state, ai_summary_output,
 def run_build(
     output: Path | str = "dist/index.html", data_dir: Path | str = "data", *,
     fixture: bool = False, save_state: bool = True, as_of: date | None = None,
-    inputs: MetricsInputs | None = None, ai_summary_output: Path | None = None,
+    inputs: MetricsInputs | None = None, ai_summary_output: Path | None = None, snapshot_output: Path | None = None,
     force_ai_summary: bool = False, enable_ai_summary: bool | None = None,
 ) -> BuildResult:
     output, data_dir = Path(output), Path(data_dir)
@@ -230,7 +234,15 @@ def run_build(
         ai_summary_output = Path(ai_summary_output)
         if ai_summary_output.resolve() in {output.resolve(), StateStore(data_dir).path("ai-summary").resolve()}:
             raise ValueError("公开总结必须使用独立于页面和本地总结缓存的路径")
-    summary_options = (ai_summary_output, force_ai_summary, enable_ai_summary)
+    if snapshot_output is not None:
+        snapshot_output = Path(snapshot_output)
+        reserved = {(data_dir / name).resolve() for name in STATE_FILES.values()}
+        reserved.add(output.resolve())
+        if ai_summary_output is not None:
+            reserved.add(ai_summary_output.resolve())
+        if snapshot_output.resolve() in reserved:
+            raise ValueError("研究快照必须使用独立于页面、AI 总结和本地状态的路径")
+    summary_options = (ai_summary_output, snapshot_output, force_ai_summary, enable_ai_summary)
     if save_state and not fixture:
         return _build(output, StateStore(data_dir), as_of, inputs, fixture, save_state, *summary_options)
     with TemporaryDirectory(prefix="mfcn-build-", dir=scratch_parent()) as folder:

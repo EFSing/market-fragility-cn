@@ -1,6 +1,6 @@
 # Google VPS 每小时构建与 GitHub Pages 发布
 
-Google VPS 每小时采集数据并生成中文静态看板。发布门禁核对标题、21 个模块、内嵌视图模型、裸露的异常占位文本和有效数据源数。通过后，发布器把页面和公开 AI 总结写入临时 Git 仓库，创建根提交，再覆盖远端 Pages 分支。线上分支只有一个可达提交，旧的不可达对象由托管平台回收。采集缓存、健康记录和历史状态留在 VPS 本地。
+Google VPS 每小时采集数据并生成中文静态看板。发布门禁核对标题、21 个模块、内嵌视图模型、裸露的异常占位文本和有效数据源数。通过后，发布器把页面和公开 AI 总结写入临时 Git 仓库，创建根提交，再覆盖远端 Pages 分支。线上分支只有一个可达提交，旧的不可达对象由托管平台回收。可选的 Google Drive 归档在页面发布后增量同步每日研究产物和白名单状态。
 
 ## 1. 准备环境
 
@@ -52,6 +52,27 @@ journalctl -u market-fragility-cn.service -n 100 --no-pager
 ~~~
 
 默认采用低并发采集，服务内存上限为 512 MiB，最长启动时间为 15 分钟。每小时触发一次，附加最多 120 秒错峰，关机期间错过的触发可在恢复后补跑。文件锁保护同一个数据目录，同时触发的构建会跳过。 [systemd 内存限制](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html) · [systemd 定时器](https://www.freedesktop.org/software/systemd/man/255/systemd.timer.html)
+
+## 4. Google Drive 研究归档
+
+在 VPS 安装 `rclone`，并在 `/etc/market-fragility-cn.env` 配置以下选项。`MFCN_GDRIVE_ARCHIVE_ENABLED` 默认 `0`，只接受 `0` 或 `1`。下例按已有 `emotion-index` 定时服务的配置路径与 `scheduled.lock` 设置，实际路径以该服务的环境文件和 `ExecStart` 为准。
+
+~~~ini
+MFCN_GDRIVE_ARCHIVE_ENABLED=1
+MFCN_RCLONE_REMOTE=gdrive
+MFCN_GDRIVE_ROOT=MarketFragility
+RCLONE_CONFIG=/var/lib/emotion-index/rclone/rclone.conf
+MFCN_RCLONE_LOCK_FILE=/opt/emotion-index/.runtime/tmp/scheduled.lock
+MFCN_ARCHIVE_LOCAL_RETENTION_DAYS=7
+~~~
+
+两个项目使用同一个 `rclone.conf` 和同一个独占锁文件，防止同时刷新 OAuth Token。也可约定在配置文件同级目录使用 `rclone.lock`，并让 `emotion-index` 的同步命令持有同一把锁。省略 `MFCN_RCLONE_LOCK_FILE` 时，归档器默认使用 `RCLONE_CONFIG` 同级的 `rclone.lock`。未设 `RCLONE_CONFIG` 时，锁默认位于 `$DATA_DIR/.refresh/rclone.lock`。手工执行 `emotion-index` 的同步命令时也应持有约定的锁。
+
+两个进程的运行账号都需要打开锁文件的权限，以及对配置文件和其父目录的读写权限。rclone 刷新 Token 时会在同一目录原子替换配置文件。使用同一个受限服务账号可以保留配置目录的私有权限。采用不同账号时，请在启用前确认替换后的配置文件仍可由两个账号读写。锁文件应始终保留在原路径。
+
+当天首次发布、出现新 AI 研报、或首次在北京时间 22:00 后发布时，归档器把公开研报、浓缩快照、gzip HTML 和白名单状态暂存到 `$DATA_DIR/archive-stage/`，增量复制到 `gdrive:MarketFragility/`。每天的 HTML 和指标快照使用最后一次成功同步的版本，同日不同版本的研报逐份保留。`health.json` 的异常诊断只保留在 VPS 本地，归档内保留结构化健康记录。`MFCN_ARCHIVE_LOCAL_RETENTION_DAYS` 控制成功同步后的本地暂存保留天数，云端历史继续保留。
+
+归档在门禁、发布和本地页面更新成功后运行。共享锁占用、同步失败或耗尽本次归档预算时记录告警，已发布页面继续可用。`DRY_RUN=1` 使用门禁通过的 `dist/index.dry-run.html` 和独立暂存，调用 `rclone copy --dry-run`。直接使用 `scripts.archive_gdrive` 时可加 `--force --dry-run` 验证打包与连接，且保留正式归档的节流状态。
 
 ## 重试和排障
 
