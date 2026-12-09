@@ -12,6 +12,7 @@ from .sources.cftc import DISAGGREGATED_MARKETS, TFF_MARKETS
 from .sources.crypto import FundingObservation
 from .sources.fed_official import BUNDLED_FOMC
 from .sources.fred_catalog import CATALOG
+from .sources.squeezemetrics import DIX_HISTORY_LIMIT, DixObservation
 from .sources.ssga import SpyConcentration, SpyConcentrationHistory
 from .sources.treasury import Auction
 from .sources.yahoo import DAILY_TICKERS, OptionChain, OptionContract, PriceBar
@@ -128,8 +129,11 @@ def build_fixture_inputs(as_of: date) -> MetricsInputs:
             ) for i in range(34) for leg in ("call", "put"))
             options.append(OptionChain(ticker, expiration, contracts, stamp, business[-1], {"regularMarketPrice": spot}))
     dts = series("TGA_DTS", business[-40:], [950 + 40 * sin(i / 7) for i in range(40)], "十亿美元", 7)
+    dix_history = tuple(DixObservation(day, stamp, 42 + 3 * sin(i / 26) + 1.4 * sin(i / 7),
+                                       1.6 + 3.3 * sin(i / 19), 3500 + 2.6 * i + 130 * sin(i / 31))
+                        for i, day in enumerate(business[-DIX_HISTORY_LIMIT:]))
     return MetricsInputs(fred=fred, nyfed=nyfed, h41=h41, cftc=cftc, market=market, funding_rates=funding_rates,
                          auctions=auctions, upcoming_auctions=upcoming, auction_coverage_start=business[0],
                          auction_coverage_end=business[-1], dts=dts, fomc=BUNDLED_FOMC,
                          vix_curve=curve, spy_holdings=holdings, option_chains=tuple(options),
-                         fed_iorb=fred["IORB"])
+                         fed_iorb=fred["IORB"], dix_history=dix_history)

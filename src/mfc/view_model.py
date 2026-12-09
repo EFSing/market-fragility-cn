@@ -51,6 +51,8 @@ _CUSTOM_CODE_REF = {
     "USO": "USO",
     "SPY_GEX": "GEX",
     "QQQ_GEX": "GEX",
+    "DIX": "DIX",
+    "SM_GEX": "SM_GEX",
 }
 BEIJING = timezone(timedelta(hours=8))
 _HISTORY_DETAILS = {"history", "rank_history", "raw_history", "factor_observation_dates"}
@@ -93,6 +95,7 @@ def _source_label(key):
         "treasury:auctions": "财政部新版拍卖记录", "treasury:auctions_query": "财政部旧版拍卖记录",
         "treasury:upcoming": "公告中的未来国债拍卖", "treasury:treasurydirect": "美国财政部直接订阅拍卖数据",
         "ssga:spy": "标普基金每日持仓", "cboe:term_structure": "芝加哥期权交易所波动率期限结构",
+        "squeezemetrics:DIX": "SqueezeMetrics 暗池指数与标普 Gamma（DIX / GEX）",
         "cftc:tff": "美国商品期货交易委员会金融期货报告", "cftc:disaggregated": "美国商品期货交易委员会分类报告",
         "crypto:BTC": "比特币永续合约资金费率", "crypto:ETH": "以太币永续合约资金费率",
     }
@@ -217,7 +220,7 @@ def build_view_model(
     metrics: DashboardMetrics, inputs: MetricsInputs, health: Mapping[str, SourceHealthRecord], *,
     built_at: datetime, chain_events=(), fixture: bool = False,
 ) -> dict:
-    """返回版本化的 20 模块看板字典，日期为 ISO 字符串、无非有限数值。"""
+    """返回版本化的看板字典，日期为 ISO 字符串、无非有限数值。"""
     charts = build_charts(metrics, inputs)
     modules = []
 
@@ -306,6 +309,11 @@ def build_view_model(
     module("dealer-gex", "amplifiers", "做市商 Gamma 敞口", "Dealer Gamma Exposure (GEX)",
            tuple(reading.metric for reading in gex.values()),
            ("gex-spy", "gex-qqq"), cached={id: reading.cached for id, reading in gex.items()})
+    dix, sm_gex = metrics.dark_pool.dix, metrics.dark_pool.sm_gex
+    dix_card = _card(dix, health, display=f"{dix.value:.1f}%" if dix.value is not None else None)
+    sm_gex_card = _card(sm_gex, health, display=f"{sm_gex.value:+.2f} 十亿美元" if sm_gex.value is not None else None)
+    module("dark-pool-dix", "amplifiers", "暗池资金承接（DIX）", "Dark Pool Index & SPX Gamma (SqueezeMetrics)",
+           (dix_card, sm_gex_card), ("dark-pool-dix-chart",))
     recovery = metrics.recovery
     module("recovery", "amplifiers", "去杠杆出清与恢复信号", "De-leveraging Recovery Signals",
            (recovery.headline, *(vote.metric for vote in recovery.votes.values())),

@@ -78,7 +78,40 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.deepEqual(desktopLayoutAudit.narrowHeadings, [], `桌面端卡片标题被挤压 (<135px): ${JSON.stringify(desktopLayoutAudit.narrowHeadings)}`);
     assert.ok(desktopLayoutAudit.tagRight <= desktopLayoutAudit.bandRight + 0.5, `桌面端 .summary-band .micro-tag 溢出右边界: ${JSON.stringify(desktopLayoutAudit)}`);
 
-    // 全部 107 张卡片可见、含常驻 2 行白话及专业英文术语副标
+    // AI 每日白话总结面板（桌面端 1440x900）：可见、4 段内容齐全、零溢出、零标题挤压
+    const desktopAiAudit = await page.evaluate(() => {
+      const panel = document.getElementById('ai-summary');
+      const headMain = panel?.querySelector('.ai-head-main');
+      const h3 = panel?.querySelector('.ai-title-row h3');
+      const h3Rect = h3?.getBoundingClientRect();
+      const parts = ['headline', 'key-changes', 'upcoming-risks', 'watch-checklist'].map((key) => {
+        const el = panel?.querySelector(`[data-ai-part="${key}"]`);
+        return {
+          key,
+          text: el?.textContent?.trim() || '',
+          h: Math.round(el?.getBoundingClientRect().height || 0),
+        };
+      });
+      return {
+        exists: Boolean(panel),
+        status: panel?.dataset.aiStatus || '',
+        panelH: Math.round(panel?.getBoundingClientRect().height || 0),
+        overflowX: panel ? panel.scrollWidth > panel.clientWidth + 1 : true,
+        headMainW: Math.round(headMain?.getBoundingClientRect().width || 0),
+        h3W: Math.round(h3Rect?.width || 0),
+        h3H: Math.round(h3Rect?.height || 0),
+        parts,
+      };
+    });
+    assert.ok(desktopAiAudit.exists && desktopAiAudit.panelH > 120, `桌面端 #ai-summary 未正常显示: ${JSON.stringify(desktopAiAudit)}`);
+    assert.equal(desktopAiAudit.status, 'ready', `演练模式 #ai-summary 状态异常: ${desktopAiAudit.status}`);
+    assert.equal(desktopAiAudit.overflowX, false, `桌面端 #ai-summary 发生横向溢出: ${JSON.stringify(desktopAiAudit)}`);
+    assert.ok(desktopAiAudit.headMainW >= 200 && desktopAiAudit.h3W >= 100 && desktopAiAudit.h3H <= 32, `桌面端 #ai-summary 标题被挤压: ${JSON.stringify(desktopAiAudit)}`);
+    for (const part of desktopAiAudit.parts) {
+      assert.ok(part.text.length > 0 && part.h > 0, `桌面端 #ai-summary 缺少或隐藏段 ${part.key}: ${JSON.stringify(part)}`);
+    }
+
+    // 全部 109 张卡片可见、含常驻 2 行白话及专业英文术语副标
     const cardAudit = await page.evaluate(() => {
       const cards = Array.from(document.querySelectorAll('.metric-card'));
       const broken = [];
@@ -110,13 +143,13 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
         .filter((el) => el.textContent.trim() && el.getBoundingClientRect().height > 0).length;
       return { count: cards.length, broken, modEnCount, zoneEnCount, stageEnCount };
     });
-    assert.equal(cardAudit.count, 107, `卡片数量不符: ${cardAudit.count}`);
+    assert.equal(cardAudit.count, 109, `卡片数量不符: ${cardAudit.count}`);
     assert.deepEqual(cardAudit.broken, [], `存在卡片白话或英文副标异常: ${JSON.stringify(cardAudit.broken)}`);
-    assert.ok(cardAudit.modEnCount >= 20, `模块英文副标数量不足: ${cardAudit.modEnCount}`);
+    assert.ok(cardAudit.modEnCount >= 21, `模块英文副标数量不足: ${cardAudit.modEnCount}`);
     assert.equal(cardAudit.zoneEnCount, 7, `章节英文副标数量不足: ${cardAudit.zoneEnCount}`);
     assert.equal(cardAudit.stageEnCount, 5, `五阶段传导链英文副标数量不足: ${cardAudit.stageEnCount}`);
 
-    // 全站 37 张非空图表初始即显示最新观测读数条（无 NaN/undefined）且含垂直定位标线
+    // 全站 38 张非空图表初始即显示最新观测读数条（无 NaN/undefined）且含垂直定位标线
     const inspectorInitAudit = await page.evaluate(() => {
       const inspectors = Array.from(document.querySelectorAll('.chart-inspector'));
       const bad = [];
@@ -140,7 +173,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       }
       return { count: inspectors.length, bad };
     });
-    assert.equal(inspectorInitAudit.count, 37, `图表读数条数量不符: ${inspectorInitAudit.count}`);
+    assert.equal(inspectorInitAudit.count, 38, `图表读数条数量不符: ${inspectorInitAudit.count}`);
     assert.deepEqual(inspectorInitAudit.bad, [], `图表初始读数条或定位线异常: ${JSON.stringify(inspectorInitAudit.bad)}`);
 
     // FSI 历史图：验证 ◀ / ▶ / 最新 按钮、键盘方向键与原有警戒带/参考线 100% 完好保留
@@ -342,6 +375,67 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     // 再点 1 次准备金图 ◀，让三腿锁定在更靠里的清晰可见日期供截图审阅
     await page.click('[data-inspector-for="funding-reserves-chart"] [data-step="-1"]');
 
+    // 双 Y 轴图表（dark-pool-dix-chart）：验证左轴不被 SPX 拉爆、yaxis2 锁定与点击/步进同步更新
+    const readDixState = () =>
+      page.evaluate(() => {
+        const plot = document.getElementById('dark-pool-dix-chart');
+        const insp = document.querySelector('[data-inspector-for="dark-pool-dix-chart"]');
+        const yRange = plot?._fullLayout?.yaxis?.range || plot?.layout?.yaxis?.range || [];
+        const y2Range = plot?._fullLayout?.yaxis2?.range || plot?.layout?.yaxis2?.range || [];
+        const primaryOverlay = (plot?.data || []).find((tr) => tr && tr.name === '__mfc_pin_marker__');
+        const secondaryOverlay = (plot?.data || []).find((tr) => tr && tr.name === '__mfc_pin_marker_y2__');
+        return {
+          hasSvg: Boolean(plot && plot.querySelector('svg.main-svg')),
+          pinnedX: insp?.dataset.pinnedX || '',
+          pinnedIdx: Number(insp?.dataset.pinnedIndex || '-1'),
+          readout: insp?.querySelector('.inspector-readout')?.textContent?.trim() || '',
+          yMax: Number(yRange[1]),
+          y2Min: Number(y2Range[0]),
+          y2Fixed: plot?.layout?.yaxis2?.fixedrange,
+          primaryYMax: primaryOverlay ? Math.max(...(primaryOverlay.y || [0])) : NaN,
+          secondaryYAxis: secondaryOverlay?.yaxis || '',
+          secondaryYLen: secondaryOverlay?.y?.length || 0,
+        };
+      });
+
+    const dixInit = await readDixState();
+    assert.ok(dixInit.hasSvg, 'dark-pool-dix-chart 未渲染 SVG');
+    assert.ok(Number.isFinite(dixInit.yMax) && dixInit.yMax < 100, `DIX 左 Y 轴被 SPX 拉爆: ${JSON.stringify(dixInit)}`);
+    assert.ok(Number.isFinite(dixInit.y2Min) && dixInit.y2Min > 500, `DIX 右 Y 轴 SPX 范围异常: ${JSON.stringify(dixInit)}`);
+    assert.equal(dixInit.y2Fixed, true, 'DIX 右 Y 轴未设置 fixedrange=true');
+    assert.ok(dixInit.primaryYMax < 100, `DIX 主轴高亮点混入 SPX 数值: ${JSON.stringify(dixInit)}`);
+    assert.equal(dixInit.secondaryYAxis, 'y2', `DIX 副轴高亮点未绑定 y2: ${JSON.stringify(dixInit)}`);
+    assert.equal(dixInit.secondaryYLen, 1, `DIX 副轴高亮点数量异常: ${JSON.stringify(dixInit)}`);
+    assert.ok(dixInit.readout.includes('%') && dixInit.readout.includes('点'), `DIX 初始读数条格式异常: ${dixInit.readout}`);
+
+    // 点击 ◀ 步进 -> ▶ 前进 -> 点击画布锁点 -> 点击「最新」复位
+    await page.click('[data-inspector-for="dark-pool-dix-chart"] [data-step="-1"]');
+    const dixPrev = await readDixState();
+    assert.equal(dixPrev.pinnedIdx, dixInit.pinnedIdx - 1, 'DIX 点击 ◀ 未回退 1 格');
+    assert.ok(dixPrev.pinnedX < dixInit.pinnedX, `DIX 日期未前移: ${dixPrev.pinnedX} vs ${dixInit.pinnedX}`);
+    assert.ok(dixPrev.yMax < 100, `DIX 步进后左 Y 轴失真: ${JSON.stringify(dixPrev)}`);
+    assert.ok(dixPrev.readout.includes('%') && dixPrev.readout.includes('点') && !/\b(?:NaN|undefined|null)\b/.test(dixPrev.readout));
+
+    await page.click('[data-inspector-for="dark-pool-dix-chart"] [data-step="1"]');
+    const dixNext = await readDixState();
+    assert.equal(dixNext.pinnedIdx, dixInit.pinnedIdx, 'DIX 点击 ▶ 未恢复到最新格');
+    assert.ok(dixNext.yMax < 100, `DIX ▶ 后左 Y 轴失真: ${JSON.stringify(dixNext)}`);
+
+    await page.locator('#dark-pool-dix-chart').scrollIntoViewIfNeeded();
+    const dixBox = await page.locator('#dark-pool-dix-chart .nsewdrag').boundingBox();
+    assert.ok(dixBox && dixBox.width > 100, '未能定位 DIX 绘图区域');
+    await page.mouse.click(dixBox.x + dixBox.width * 0.45, dixBox.y + dixBox.height * 0.45);
+    const dixClicked = await readDixState();
+    assert.ok(dixClicked.pinnedIdx < dixInit.pinnedIdx - 5, `DIX 点击画布未锁定历史日期: ${JSON.stringify(dixClicked)}`);
+    assert.ok(dixClicked.yMax < 100, `DIX 点击画布后左 Y 轴被 SPX 拉爆: ${JSON.stringify(dixClicked)}`);
+    assert.equal(dixClicked.y2Fixed, true, 'DIX 点击画布后 yaxis2.fixedrange 丢失');
+    assert.ok(dixClicked.readout.includes('%') && dixClicked.readout.includes('点'), `DIX 点击后读数缺失: ${dixClicked.readout}`);
+
+    await page.click('[data-inspector-for="dark-pool-dix-chart"] [data-step="latest"]');
+    const dixReset = await readDixState();
+    assert.equal(dixReset.pinnedIdx, dixInit.pinnedIdx, 'DIX 点击「最新」未复位');
+    assert.ok(dixReset.yMax < 100, `DIX 复位后左 Y 轴失真: ${JSON.stringify(dixReset)}`);
+
     // 额外验证非日期横轴图表（linear 行权价 GEX、category 期限 VIX、heatmap CFTC）的 ◀/▶ 步进
     for (const cid of ['gex-spy', 'vix-curve', 'cftc-heat']) {
       const before = await page.evaluate((id) => {
@@ -456,7 +550,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     await mobile.page.waitForTimeout(250);
 
     const mobileHeightAudit = await mobile.page.evaluate(() => {
-      const coreIds = ['fsi-history', 'fsi-comparison', 'lpi-history', 'funding-price-chart'];
+      const coreIds = ['fsi-history', 'fsi-comparison', 'lpi-history', 'funding-price-chart', 'dark-pool-dix-chart'];
       const allIds = Array.from(document.querySelectorAll('.plot[data-chart-id]')).map((el) => el.dataset.chartId);
       const inspectChart = (id) => {
         const el = document.getElementById(id);
@@ -714,6 +808,24 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
         const cftcHeat = document.getElementById('cftc-heat');
         const cftcYTitle = cftcHeat?.layout?.yaxis?.title?.text ?? null;
 
+        const aiPanel = document.getElementById('ai-summary');
+        const aiHeadMain = aiPanel?.querySelector('.ai-head-main');
+        const aiH3 = aiPanel?.querySelector('.ai-title-row h3');
+        const aiH3Rect = aiH3?.getBoundingClientRect();
+        const aiPartsOk = ['headline', 'key-changes', 'upcoming-risks', 'watch-checklist'].every((key) => {
+          const el = aiPanel?.querySelector(`[data-ai-part="${key}"]`);
+          return Boolean(el && el.textContent.trim() && el.getBoundingClientRect().height > 0);
+        });
+        const aiOverflow = aiPanel ? aiPanel.scrollWidth > aiPanel.clientWidth + 1 : true;
+        const aiHeadMainW = Math.round(aiHeadMain?.getBoundingClientRect().width || 0);
+        const aiH3W = Math.round(aiH3Rect?.width || 0);
+        const aiH3H = Math.round(aiH3Rect?.height || 0);
+
+        const dixPlot = document.getElementById('dark-pool-dix-chart');
+        const dixYMax = Number((dixPlot?._fullLayout?.yaxis?.range || dixPlot?.layout?.yaxis?.range || [])[1]);
+        const dixY2Fixed = dixPlot?.layout?.yaxis2?.fixedrange;
+        const dixMarginR = Number(dixPlot?._fullLayout?.margin?.r ?? dixPlot?.layout?.margin?.r ?? 0);
+
         return {
           headerHeight,
           scrollMarginTop,
@@ -724,6 +836,14 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
           droppedToLabelCol,
           widePills,
           cftcYTitle,
+          aiPartsOk,
+          aiOverflow,
+          aiHeadMainW,
+          aiH3W,
+          aiH3H,
+          dixYMax,
+          dixY2Fixed,
+          dixMarginR,
         };
       });
 
@@ -752,6 +872,12 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
         `${label} 表格内状态胶囊被拉伸 (>140px): ${JSON.stringify(audit.widePills)}`
       );
       assert.equal(audit.cftcYTitle, '', `${label} CFTC 热力图窄屏未隐藏冗余 Y 轴标题: ${audit.cftcYTitle}`);
+      assert.equal(audit.aiPartsOk, true, `${label} #ai-summary 4 段内容显示异常`);
+      assert.equal(audit.aiOverflow, false, `${label} #ai-summary 出现横向溢出`);
+      assert.ok(audit.aiHeadMainW >= 180 && audit.aiH3W >= 100 && audit.aiH3H <= 32, `${label} #ai-summary 标题被挤压: headMainW=${audit.aiHeadMainW}, h3W=${audit.aiH3W}, h3H=${audit.aiH3H}`);
+      assert.ok(Number.isFinite(audit.dixYMax) && audit.dixYMax < 100, `${label} DIX 左轴范围异常: ${audit.dixYMax}`);
+      assert.equal(audit.dixY2Fixed, true, `${label} DIX 右轴未锁定 fixedrange`);
+      assert.ok(audit.dixMarginR >= 48, `${label} DIX 窄屏右边距不足以显示右轴刻度: ${audit.dixMarginR}`);
     };
 
     await runMobileGeometryAudit(mobile.page, '移动端 390x844');
@@ -778,7 +904,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.deepEqual(mobile.pageErrors, [], `移动端交互后存在 pageerror: ${mobile.pageErrors.join('; ')}`);
     await mobile.context.close();
 
-    console.log('PASS test_dashboard_browser.mjs (107 bilingual cards, 37 chart inspectors, mobile resize+scroll height lock + no drag-zoom + click-to-pin + ◀/▶/最新 + 3-leg sync + 0 overflow, v3 mobile screenshots saved)');
+    console.log('PASS test_dashboard_browser.mjs (21 modules, 109 bilingual cards, 38 chart inspectors, AI summary + dual-axis DIX verified across 360/390/768/1440 viewports)');
   } finally {
     await browser.close();
     await server.close();

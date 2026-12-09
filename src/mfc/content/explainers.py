@@ -38,6 +38,8 @@ WHAT_TO_WATCH = {
     "SPY_GEX": "估算标普期权持仓对冲是否容易放大标的价格波动。",
     "QQQ_GEX": "估算纳指期权持仓对冲是否容易放大标的价格波动。",
     "recovery": "只在能核实的信号里计数，看去杠杆现象有没有同时出现。",
+    "DIX": "看标普成分股在暗池里的机构买入占比，越高说明大资金逢低承接越积极。",
+    "SM_GEX": "看标普做市商日频伽马敞口，可在盘外与期权链估值相互印证。",
     "vix_inversion": "比较近月和三个月预期波动，判断市场是否更担心眼前。",
     "BTC_funding": "看比特币永续合约最近一期资金费率，观察哪一边更拥挤。",
     "ETH_funding": "看以太币永续合约最近一期资金费率，观察哪一边更拥挤。",
@@ -122,6 +124,16 @@ def _current(metric):
     if metric.source_status == SourceStatus.STALE:
         date_ = metric.observation_date.isoformat() if metric.observation_date else "最后对应周"
         return f"观测停在 {date_}，鲜度不足，暂不作当前判断。"
+    if metric.id == "DIX" and metric.value is not None:
+        mean = metric.details["ma_5"]
+        average = f"，五日均值 {mean:.1f}%" if mean is not None else ""
+        rank = f"，历史第 {metric.percentile:.1f} 分位" if metric.percentile is not None else ""
+        label = "缓存读数" if metric.source_status == SourceStatus.CACHED else "最新读数"
+        return f"{label} {metric.value:.1f}%{average}{rank}，属于{metric.details['regime_zh']}。"
+    if metric.id == "SM_GEX" and metric.value is not None:
+        label = "缓存读数" if metric.source_status == SourceStatus.CACHED else "最新读数"
+        effect = "负敞口容易放大波动" if metric.value < 0 else "正敞口有助缓冲波动" if metric.value > 0 else "敞口接近中性"
+        return f"{label} {metric.value:+.2f} 十亿美元，{effect}。"
     if metric.source_status == SourceStatus.CACHED:
         return f"缓存读数为 {value}，以卡片所示观测日为准。"
     if metric.state == UNAVAILABLE or metric.value is None:

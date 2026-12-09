@@ -4,13 +4,14 @@ from pathlib import Path
 import pytest
 
 from mfc.pipeline import run_build
-from scripts.refresh_guard import GuardError, check_retry, main, validate_html
+from scripts.refresh_guard import MODULE_IDS, GuardError, check_retry, main, validate_html
 
 
 def test_guard_accepts_actual_dashboard_build(tmp_path, stamp):
     path = tmp_path / "dashboard.html"
     report = run_build(path, tmp_path / "data", fixture=True, save_state=False, as_of=stamp.date())
     validated = validate_html(path)
+    assert len(MODULE_IDS) == 21 and "dark-pool-dix" in MODULE_IDS
     assert validated.healthy_sources == sum(
         record.status.value in {"live", "cached"} for record in report.health.values()
     )
@@ -30,7 +31,8 @@ def test_guard_requires_all_expected_model_module_ids(publish_page, mutate):
 
 
 def test_guard_requires_rendered_sections_too(publish_page):
-    assert main(["validate-html", "--html", str(publish_page(omit_section="fsi"))]) != 0
+    for module in ("fsi", "dark-pool-dix"):
+        assert main(["validate-html", "--html", str(publish_page(omit_section=module))]) != 0
 
 
 @pytest.mark.parametrize("text", ["<p>异常NaN基点</p>", "<p>摘要 undefined</p>", "<p>&#78;aN</p>"])
@@ -117,3 +119,6 @@ def test_vps_files_use_lf_and_requested_unit_limits():
     timer = (root / "market-fragility-cn.timer").read_text(encoding="utf-8")
     for setting in ("OnCalendar=hourly", "RandomizedDelaySec=120", "Persistent=true"):
         assert setting in timer
+    hourly = (root / "run-hourly.sh").read_text(encoding="utf-8")
+    assert '--ai-summary-output "$work/ai-summary.json"' in hourly
+    assert '--include-ai-summary "$work/ai-summary.json"' in hourly

@@ -84,7 +84,7 @@ elif [[ "$dry_run" == 0 && "$retry_enabled" == 1 ]]; then
     fi
 fi
 
-build_args=(--output "$html" --data-dir "$data_dir")
+build_args=(--output "$html" --data-dir "$data_dir" --ai-summary-output "$work/ai-summary.json")
 guard_args=(--html "$html" --min-live-or-cached "$min_live")
 publish_args=(--html "$html" --min-live-or-cached "$min_live" --branch "${MFCN_PUBLISH_BRANCH:-gh-pages}")
 if [[ -n "${MFCN_REMOTE_URL:-}" ]]; then
@@ -137,6 +137,9 @@ while true; do
 done
 
 "$python" -m scripts.refresh_guard validate-html "${guard_args[@]}"
+if [[ -f "$work/ai-summary.json" ]]; then
+    publish_args+=(--include-ai-summary "$work/ai-summary.json")
+fi
 "$python" -m scripts.publish_gh_pages "${publish_args[@]}"
 if [[ "$dry_run" == 1 ]]; then
     mv -f -- "$html" "$dist_dir/index.dry-run.html"

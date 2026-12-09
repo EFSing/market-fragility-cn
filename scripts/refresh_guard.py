@@ -16,7 +16,7 @@ MODULE_IDS = frozenset((
     "fragility-chain", "fsi", "recent-changes", "key-takeaway", "lpi", "tail-returns",
     "funding-pressure", "reserves-gdp", "nyfed-repo", "funding-locus", "balance-sheet",
     "credit", "rates", "cftc-positioning", "spy-concentration", "ai-breadth",
-    "market-tape", "dealer-gex", "recovery", "liquidity-calendar",
+    "market-tape", "dealer-gex", "dark-pool-dix", "recovery", "liquidity-calendar",
 ))
 MIN_HTML_BYTES = 512
 MAX_HTML_BYTES = 24 * 1024 * 1024
@@ -110,17 +110,18 @@ class DashboardParser(HTMLParser):
 
 
 def _read_bounded(path: Path, limit: int) -> bytes:
+    limit_label = f"{limit // 1024} KiB" if limit < 1024 * 1024 else f"{limit // (1024 * 1024)} MiB"
     try:
         if not path.is_file():
             raise GuardError(f"文件不存在或不是普通文件：{path.name}")
         if path.stat().st_size > limit:
-            raise GuardError(f"{path.name} 超过 {limit // (1024 * 1024)} MiB 上限")
+            raise GuardError(f"{path.name} 超过 {limit_label} 上限")
         with path.open("rb") as handle:
             data = handle.read(limit + 1)
     except OSError as exc:
         raise GuardError(f"无法读取 {path.name}：{exc.strerror or type(exc).__name__}") from exc
     if len(data) > limit:
-        raise GuardError(f"{path.name} 超过 {limit // (1024 * 1024)} MiB 上限")
+        raise GuardError(f"{path.name} 超过 {limit_label} 上限")
     return data
 
 
@@ -189,7 +190,7 @@ def validate_html(path: Path | str, min_live_or_cached=DEFAULT_MIN_HEALTHY, *, r
     if (not isinstance(modules, list) or len(modules) != len(MODULE_IDS)
             or len(ids) != len(MODULE_IDS) or any(not isinstance(id_, str) for id_ in ids)
             or set(ids) != MODULE_IDS or parser.section_ids != MODULE_IDS):
-        raise GuardError("HTML 或视图模型未完整包含 20 个看板模块")
+        raise GuardError(f"HTML 或视图模型未完整包含 {len(MODULE_IDS)} 个看板模块")
     health = model.get("health")
     rows = health.get("rows") if isinstance(health, dict) else None
     if not isinstance(rows, list):

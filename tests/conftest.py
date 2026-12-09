@@ -30,7 +30,9 @@ def no_internet(monkeypatch):
 
     monkeypatch.setattr(socket, "getaddrinfo", local_only)
     monkeypatch.setattr(socket.socket, "connect", local_connect)
-    monkeypatch.delenv("MFCN_FORCE_FRED_CACHE", raising=False)
+    for setting in ("MFCN_FORCE_FRED_CACHE", "MFCN_AI_SUMMARY_ENABLED", "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL",
+                    "DEEPSEEK_BASE_URL", "DEEPSEEK_TIMEOUT_SECONDS", "DEEPSEEK_MAX_TOKENS"):
+        monkeypatch.delenv(setting, raising=False)
 
 
 @pytest.fixture

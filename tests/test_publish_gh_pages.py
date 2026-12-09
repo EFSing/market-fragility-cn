@@ -36,12 +36,16 @@ def test_two_local_bare_publications_replace_root_commit_and_dry_run_preserves_i
                                    "fetched_at": "2026-12-07T01:00:00+00:00"},
         "another-source": {"status": "stale"},
     }), encoding="utf-8")
+    summary = workspace.parent / "public-summary.json"
+    summary.write_text('{"schema_version":1,"headline":"公开市场摘要","status":"ready"}\n', encoding="utf-8")
 
-    one = publish_gh_pages(publish_page(), include_health=health, repository=workspace, message="First")
+    one = publish_gh_pages(publish_page(), include_health=health, include_ai_summary=summary,
+                           repository=workspace, message="First")
     assert one.pushed and _git(bare, "rev-list", "--count", "gh-pages") == "1"
     public = _git(bare, "show", "gh-pages:health-summary.json")
     assert "private" not in public and "Traceback" not in public
     assert json.loads(public)["status_counts"] == {"live": 1, "cached": 0, "stale": 1, "unavailable": 0}
+    assert json.loads(_git(bare, "show", "gh-pages:ai-summary.json")) == json.loads(summary.read_bytes())
     assert set(_git(bare, "ls-tree", "--name-only", "gh-pages").splitlines()) == set(one.files)
 
     second_page = publish_page(extra_text="<p>第二次构建</p>")
@@ -101,7 +105,7 @@ def test_failed_local_publish_cleans_up_without_touching_source_state(publish_pa
 def test_publisher_rejects_invalid_page_and_dangerous_branch(publish_page, local_repos):
     workspace, bare = local_repos
     invalid = publish_page(omit_section="rates")
-    with pytest.raises(GuardError, match="20"):
+    with pytest.raises(GuardError, match="21"):
         publish_gh_pages(invalid, remote_url=str(bare), repository=workspace)
     for branch in ("main", "master", "refs/heads/gh-pages", "HEAD", "a..b", "@{-1}"):
         with pytest.raises(PublishError):
@@ -112,6 +116,37 @@ def test_publisher_rejects_invalid_page_and_dangerous_branch(publish_page, local
 def test_publisher_cli_dry_run_succeeds_without_network(publish_page, tmp_path, monkeypatch, capsys):
     with monkeypatch.context() as cli:
         cli.chdir(tmp_path)
-        assert main(["--html", str(publish_page()), "--dry-run"]) == 0
-        assert "干跑通过" in capsys.readouterr().out
+        summary = tmp_path / "ai-summary.json"
+        summary.write_text('{"schema_version":1,"status":"cached","headline":"Market risk-off, desk-level signals"}',
+                           encoding="utf-8")
+        assert main(["--html", str(publish_page()), "--dry-run", "--include-ai-summary", str(summary)]) == 0
+        output = capsys.readouterr().out
+        assert "干跑通过" in output and "ai-summary.json" in output
         assert main(["--html", str(tmp_path / "missing.html"), "--dry-run"]) != 0
+
+
+@pytest.mark.parametrize("content,reason", [
+    (None, "文件不存在"),
+    (b" " * (512 * 1024 + 1), "512 KiB"),
+    (b"\xff", "UTF-8"),
+    (b"{", "有效"),
+    (b'{"schema_version":1,"tone":NaN}', "有效"),
+    (b'[{"schema_version":1}]', "对象"),
+    (b'{"schema_version":2}', "schema_version"),
+    (b'{"schema_version":true}', "schema_version"),
+    (b'{"schema_version":1,"headline":"sk-1234567890abcd"}', "敏感"),
+    (b'{"schema_version":1,"headline":"\\u0073k-1234567890abcd"}', "敏感"),
+    (b'{"schema_version":1,"headline":"Authorization: abc"}', "敏感"),
+    (b'{"schema_version":1,"headline":"Bearer abc"}', "敏感"),
+    (b'{"schema_version":1,"Authorization":"custom-token"}', "敏感"),
+    (b'{"schema_version":1,"reasoning_content":"private"}', "敏感"),
+    (b'{"schema_version":1,"headline":"test-custom-api-token"}', "敏感"),
+    (b'{"schema_version":1,"snapshot_hash":"internal"}', "非公开"),
+])
+def test_publisher_rejects_invalid_or_sensitive_ai_summary(publish_page, tmp_path, monkeypatch, content, reason):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-custom-api-token")
+    summary = tmp_path / "input.json"
+    if content is not None:
+        summary.write_bytes(content)
+    with pytest.raises((GuardError, PublishError), match=reason):
+        publish_gh_pages(publish_page(), include_ai_summary=summary, dry_run=True, repository=tmp_path)

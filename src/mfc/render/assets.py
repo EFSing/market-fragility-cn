@@ -473,6 +473,285 @@ main { padding-bottom: 56px; }
   background-color: var(--surface);
   background-image: linear-gradient(90deg, #f0fdfa 0%, #ffffff 28%);
 }
+
+/* AI 每日白话总结浅色研报面板 */
+.ai-summary-panel {
+  padding: 0;
+  overflow: hidden;
+  border-top: 3.5px solid var(--tone-bar, var(--accent));
+  box-shadow: var(--shadow-md);
+  background: var(--surface);
+}
+.ai-summary-panel.is-placeholder {
+  border-top: 3px solid #cbd5e1;
+  box-shadow: var(--shadow-sm);
+}
+.ai-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 15px 20px 13px;
+  background: linear-gradient(135deg, var(--tone-bg, #f8fafc) 0%, #ffffff 68%);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.ai-summary-panel.is-placeholder .ai-header {
+  background: linear-gradient(135deg, #f8fafc 0%, #ffffff 74%);
+  padding: 13px 20px 11px;
+}
+.ai-head-main {
+  min-width: 0;
+  flex: 1 1 210px;
+}
+.ai-title-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.ai-mark {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--tone-bar, var(--accent));
+  transform: rotate(45deg);
+  align-self: center;
+  flex-shrink: 0;
+}
+.ai-title-row h3 {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+.ai-en {
+  font-size: 0.78rem;
+  font-weight: 550;
+  color: var(--muted);
+  letter-spacing: 0.015em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.ai-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.ai-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 16px;
+  padding: 8px 20px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.ai-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ai-meta strong {
+  color: var(--text-body);
+  font-weight: 650;
+}
+.ai-offpeak-chip {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 650;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+.ai-body {
+  padding: 16px 20px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  min-width: 0;
+}
+.ai-headline {
+  padding: 12px 15px;
+  border-radius: var(--radius-md);
+  background: var(--tone-bg, var(--surface-subtle));
+  border: 1px solid var(--tone-border, var(--border));
+  border-left: 4px solid var(--tone-bar, var(--accent));
+}
+.ai-kicker {
+  font-size: 0.71rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  color: var(--tone, var(--accent));
+  margin-bottom: 4px;
+}
+.ai-headline-text {
+  font-size: clamp(0.97rem, 1.15vw, 1.06rem);
+  font-weight: 650;
+  line-height: 1.65;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.ai-block {
+  border-radius: var(--radius-md);
+  padding: 13px 15px;
+  min-width: 0;
+}
+.ai-block-title {
+  font-size: 0.85rem;
+  font-weight: 750;
+  color: var(--text);
+  margin-bottom: 9px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ai-block-title::before {
+  content: "";
+  width: 3px;
+  height: 13px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+.ai-changes {
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.ai-changes-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.ai-changes-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 9px;
+  align-items: start;
+  font-size: 0.87rem;
+  line-height: 1.64;
+  color: var(--text-body);
+}
+.ai-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+  font-size: 0.72rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.ai-bottom-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.ai-risks {
+  background: #fffdf7;
+  border: 1px solid #f1e3c4;
+}
+.ai-risks .ai-block-title::before {
+  background: #d97706;
+}
+.ai-risks-text {
+  font-size: 0.86rem;
+  line-height: 1.65;
+  color: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.ai-checklist {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+.ai-check-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ai-check-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  font-size: 0.86rem;
+  line-height: 1.62;
+  color: var(--text-body);
+}
+.ai-check-box {
+  width: 14px;
+  height: 14px;
+  margin-top: 4px;
+  border-radius: 3.5px;
+  border: 1.7px solid var(--accent);
+  background: #ffffff;
+  flex-shrink: 0;
+  position: relative;
+}
+.ai-check-box::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--accent-border);
+}
+.ai-item-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ai-empty-note {
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+.ai-foot {
+  padding: 9px 20px 11px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  font-size: 0.74rem;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.ai-placeholder-body {
+  padding: 13px 20px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+  line-height: 1.62;
+  color: var(--text-body);
+}
+.ai-placeholder-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-muted);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
 .metric-card[data-source="stale"],
 .metric-card[data-stale="true"] {
   background: #f8fafc;
@@ -1344,6 +1623,7 @@ footer strong { color: var(--text-body); }
   .chain-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .factor-dates, .health-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .member-boards { grid-template-columns: minmax(0, 1fr); }
+  .ai-bottom-grid { grid-template-columns: minmax(0, 1fr); }
   .transmission-bar {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
@@ -1382,6 +1662,16 @@ footer strong { color: var(--text-body); }
   .hero-kpis { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .legend-bar { margin-top: 12px; padding: 7px 10px; gap: 5px 8px; }
   .module { padding: 13px; border-radius: 10px; }
+  .ai-summary-panel { padding: 0; }
+  .ai-header { padding: 12px 13px 10px; gap: 6px 10px; }
+  .ai-summary-panel.is-placeholder .ai-header { padding: 11px 13px 9px; }
+  .ai-en { font-size: 0.72rem; }
+  .ai-meta { padding: 7px 13px; gap: 4px 12px; font-size: 0.73rem; }
+  .ai-body { padding: 12px 13px; gap: 10px; }
+  .ai-headline { padding: 10px 12px; }
+  .ai-block { padding: 11px 12px; }
+  .ai-foot { padding: 8px 13px 10px; font-size: 0.72rem; }
+  .ai-placeholder-body { padding: 11px 13px 13px; font-size: 0.82rem; }
   .grid, .grid-2, .grid-3, .grid-5, .chart-grid, .chain-steps {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
@@ -1562,7 +1852,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!spec || !Array.isArray(spec.data) || spec.data.length === 0) return null;
     const layout = spec.layout || {};
     const axisType = (layout.xaxis && layout.xaxis.type) || 'date';
+    const hasYAxis2 = Boolean(layout.yaxis2);
     const fallbackUnit = (layout.yaxis && layout.yaxis.title && layout.yaxis.title.text) || '';
+    const fallbackUnit2 = (layout.yaxis2 && layout.yaxis2.title && layout.yaxis2.title.text) || '';
     const traces = spec.data;
     const isHeatmap = traces.length === 1 && traces[0].type === 'heatmap';
     const isStackedBar = layout.barmode === 'relative' && traces.every((t) => t.type === 'bar');
@@ -1578,6 +1870,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const desktopMargin = clone(layout.margin || { l: 66, r: 30, t: 34, b: 48 });
     const desktopXAxis = layout.xaxis || {};
     const desktopYAxis = layout.yaxis || {};
+    const desktopYAxis2 = layout.yaxis2 || null;
     const desktopLegend = layout.legend || {};
     let xList = [];
 
@@ -1606,7 +1899,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const xs = Array.isArray(tr.x) ? tr.x : [];
         const ys = Array.isArray(tr.y) ? tr.y : [];
         const custom = Array.isArray(tr.customdata) ? tr.customdata : [];
-        const unit = tr.meta && 'unit' in tr.meta ? String(tr.meta.unit) : fallbackUnit;
+        const trYAxis = tr.yaxis || 'y';
+        const unit = tr.meta && 'unit' in tr.meta
+          ? String(tr.meta.unit)
+          : (trYAxis === 'y2' ? fallbackUnit2 : fallbackUnit);
         const markerColor = tr.marker && tr.marker.color;
         const lineColor = tr.line && tr.line.color;
         const trName = String(tr.name || '');
@@ -1633,7 +1929,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           else if (typeof markerColor === 'string') color = markerColor;
           else if (typeof lineColor === 'string') color = lineColor;
           const note = i < custom.length && custom[i] ? String(custom[i]) : null;
-          entry.items.push({ color, name: trName, val: yv, unit, note });
+          entry.items.push({ color, name: trName, val: yv, unit, note, yaxis: trYAxis });
         }
       }
       xList = Array.from(map.values());
@@ -1651,10 +1947,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       spec,
       axisType,
       isHeatmap,
+      hasYAxis2,
       useOverlay,
       baseShapes,
       xList,
       overlayIndex: traces.length,
+      overlayIndex2: hasYAxis2 ? traces.length + 1 : -1,
       currentIndex: xList.length - 1,
       panelEl,
       targetEl,
@@ -1674,6 +1972,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         titleText: (desktopYAxis.title && desktopYAxis.title.text) || '',
         titleStandoff: (desktopYAxis.title && desktopYAxis.title.standoff) || 8,
       },
+      desktopY2: desktopYAxis2
+        ? {
+            tickfontSize: (desktopYAxis2.tickfont && desktopYAxis2.tickfont.size) || 10.5,
+            titleText: (desktopYAxis2.title && desktopYAxis2.title.text) || '',
+            titleStandoff: (desktopYAxis2.title && desktopYAxis2.title.standoff) || 6,
+          }
+        : null,
       desktopLegend: {
         y: desktopLegend.y !== undefined ? desktopLegend.y : 1.05,
         yanchor: desktopLegend.yanchor || 'bottom',
@@ -1724,15 +2029,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const buildOverlayPoints = (state, idx) => {
     const entry = state.xList[idx];
-    const hx = [];
-    const hy = [];
-    const hc = [];
+    const primary = { hx: [], hy: [], hc: [] };
+    const secondary = { hx: [], hy: [], hc: [] };
     for (const item of entry.items) {
-      hx.push(entry.raw);
-      hy.push(item.val);
-      hc.push(item.color);
+      const bucket = item.yaxis === 'y2' ? secondary : primary;
+      bucket.hx.push(entry.raw);
+      bucket.hy.push(item.val);
+      bucket.hc.push(item.color);
     }
-    return { hx, hy, hc };
+    return { primary, secondary };
   };
 
   const renderInspectorReadout = (state) => {
@@ -1904,8 +2209,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       await window.Plotly.relayout(plot, relayoutPayload);
       if (state.useOverlay) {
-        const { hx, hy, hc } = buildOverlayPoints(state, state.currentIndex);
-        await window.Plotly.restyle(plot, { x: [hx], y: [hy], 'marker.line.color': [hc] }, [state.overlayIndex]);
+        const { primary, secondary } = buildOverlayPoints(state, state.currentIndex);
+        await window.Plotly.restyle(
+          plot,
+          { x: [primary.hx], y: [primary.hy], 'marker.line.color': [primary.hc] },
+          [state.overlayIndex]
+        );
+        if (state.hasYAxis2 && state.overlayIndex2 >= 0) {
+          await window.Plotly.restyle(
+            plot,
+            { x: [secondary.hx], y: [secondary.hy], 'marker.line.color': [secondary.hc] },
+            [state.overlayIndex2]
+          );
+        }
       }
       if (pannedRange && fundingSet.has(state.id)) {
         void applyFundingRange(pannedRange, 'custom', state.id);
@@ -1958,6 +2274,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         yTickFontSize: state.desktopY.tickfontSize,
         yTitleText: state.desktopY.titleText,
         yTitleStandoff: state.desktopY.titleStandoff,
+        y2TickFontSize: state.desktopY2 ? state.desktopY2.tickfontSize : 10.5,
+        y2TitleText: state.desktopY2 ? state.desktopY2.titleText : '',
+        y2TitleStandoff: state.desktopY2 ? state.desktopY2.titleStandoff : 6,
         legendY: state.desktopLegend.y,
         legendYAnchor: state.desktopLegend.yanchor,
         legendFontSize: state.desktopLegend.fontSize,
@@ -1971,7 +2290,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const margin = state.isHeatmap
       ? { l: 66, r: 46, t: topMargin, b: 32 }
-      : { l: 48, r: 14, t: topMargin, b: 40 };
+      : state.hasYAxis2
+        ? { l: 44, r: 54, t: topMargin, b: 40 }
+        : { l: 48, r: 14, t: topMargin, b: 40 };
 
     return {
       isNarrow: true,
@@ -1984,6 +2305,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       yTickFontSize: 9.5,
       yTitleText: state.isHeatmap ? '' : state.desktopY.titleText,
       yTitleStandoff: 4,
+      y2TickFontSize: 9.5,
+      y2TitleText: state.desktopY2 ? state.desktopY2.titleText : '',
+      y2TitleStandoff: 4,
       legendY: 1.02,
       legendYAnchor: 'bottom',
       legendFontSize: 9.5,
@@ -2012,6 +2336,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       tickfont: { ...((plotLayout.yaxis && plotLayout.yaxis.tickfont) || {}), size: cfg.yTickFontSize },
       title: { ...((plotLayout.yaxis && plotLayout.yaxis.title) || {}), text: cfg.yTitleText, standoff: cfg.yTitleStandoff },
     };
+    if (state.hasYAxis2 && plotLayout.yaxis2) {
+      plotLayout.yaxis2 = {
+        ...plotLayout.yaxis2,
+        fixedrange: true,
+        tickfont: { ...(plotLayout.yaxis2.tickfont || {}), size: cfg.y2TickFontSize },
+        title: { ...(plotLayout.yaxis2.title || {}), text: cfg.y2TitleText, standoff: cfg.y2TitleStandoff },
+      };
+    }
     if (plotLayout.showlegend !== false) {
       plotLayout.legend = {
         ...(plotLayout.legend || {}),
@@ -2045,6 +2377,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       'yaxis.title.text': cfg.yTitleText,
       'yaxis.title.standoff': cfg.yTitleStandoff,
     };
+    if (state.hasYAxis2) {
+      payload['yaxis2.fixedrange'] = true;
+      payload['yaxis2.tickfont.size'] = cfg.y2TickFontSize;
+      payload['yaxis2.title.text'] = cfg.y2TitleText;
+      payload['yaxis2.title.standoff'] = cfg.y2TitleStandoff;
+    }
     if (state.legendCount > 0) {
       payload['legend.y'] = cfg.legendY;
       payload['legend.yanchor'] = cfg.legendYAnchor;
@@ -2141,21 +2479,39 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const plotData = clone(spec.data);
       if (state.useOverlay) {
-        const { hx, hy, hc } = buildOverlayPoints(state, state.currentIndex);
+        const { primary, secondary } = buildOverlayPoints(state, state.currentIndex);
         plotData.push({
           type: 'scatter',
           mode: 'markers',
           showlegend: false,
           hoverinfo: 'skip',
           name: '__mfc_pin_marker__',
-          x: hx,
-          y: hy,
+          yaxis: 'y',
+          x: primary.hx,
+          y: primary.hy,
           marker: {
             size: 9,
             color: '#ffffff',
-            line: { color: hc, width: 2.5 },
+            line: { color: primary.hc, width: 2.5 },
           },
         });
+        if (state.hasYAxis2) {
+          plotData.push({
+            type: 'scatter',
+            mode: 'markers',
+            showlegend: false,
+            hoverinfo: 'skip',
+            name: '__mfc_pin_marker_y2__',
+            yaxis: 'y2',
+            x: secondary.hx,
+            y: secondary.hy,
+            marker: {
+              size: 9,
+              color: '#ffffff',
+              line: { color: secondary.hc, width: 2.5 },
+            },
+          });
+        }
       }
       const plotLayout = clone(spec.layout || {});
       plotLayout.shapes = [...state.baseShapes, ...buildPinShapes(state, state.currentIndex)];

@@ -46,6 +46,12 @@ _RECOVERY_VOTE_KEYS = {
     "vix_inversion": "vix", "BTC_funding": "btc", "ETH_funding": "eth",
     "ndx_cover": "ndx", "sector_correlation": "sectors",
 }
+_DIX_REGIME_TAG_CLS = {
+    "暗池强承接": "is-accent",
+    "中性承接": "",
+    "承接偏弱": "is-warn",
+    "承接疲弱": "is-hard",
+}
 _DISPLAY_EN_OVERRIDES = {
     "WTREGEN": "Treasury General Account (Weekly Avg)",
     "WRESBAL": "Bank Reserves with Fed (Weekly Avg)",
@@ -132,6 +138,21 @@ def _fmt_iso_time(raw: str | None, suffix: str) -> str:
             break
     if "." in cleaned:
         cleaned = cleaned.split(".", 1)[0]
+    return f"{cleaned} {suffix}"
+
+
+def _fmt_iso_minute(raw: str | None, suffix: str) -> str:
+    if not raw or not isinstance(raw, str):
+        return "—"
+    cleaned = raw.replace("T", " ")
+    for sep in ("+", "Z"):
+        if sep in cleaned[10:]:
+            cleaned = cleaned[:10] + cleaned[10:].split(sep, 1)[0]
+            break
+    if "." in cleaned:
+        cleaned = cleaned.split(".", 1)[0]
+    if len(cleaned) >= 16 and cleaned[13:14] == ":":
+        cleaned = cleaned[:16]
     return f"{cleaned} {suffix}"
 
 
@@ -258,6 +279,20 @@ def _card_facts(card: Mapping) -> list[str]:
             facts.append(f"合约数 {int(details['contract_count'])}")
         if _is_num(details.get("expiry_count")):
             facts.append(f"覆盖 {int(details['expiry_count'])} 个到期日")
+    elif cid == "DIX":
+        if _is_num(details.get("ma_5")):
+            facts.append(f"5 日均值 {float(details['ma_5']):.1f}%")
+        if _is_num(details.get("ma_20")):
+            facts.append(f"20 日均值 {float(details['ma_20']):.1f}%")
+        if _is_num(details.get("change_5d_pp")):
+            delta = 0.0 if abs(float(details["change_5d_pp"])) < 1e-12 else float(details["change_5d_pp"])
+            facts.append(f"5 日变动 {delta:+.1f} 百分点")
+        if _is_num(details.get("spx_close")):
+            facts.append(f"同期标普 {float(details['spx_close']):,.1f}")
+    elif cid == "SM_GEX":
+        if _is_num(details.get("ma_5_bn")):
+            ma5 = 0.0 if abs(float(details["ma_5_bn"])) < 1e-12 else float(details["ma_5_bn"])
+            facts.append(f"5 日均值 {ma5:+.2f} 十亿美元")
     elif cid == "ndx_cover":
         if "turning" in details:
             facts.append("仓位回补拐点已现" if details["turning"] else "仓位尚未拐头")
@@ -351,6 +386,7 @@ def _initial_chart_readout(spec: Mapping) -> tuple[str, int, list[tuple[str, str
     layout = spec.get("layout") or {}
     axis_type = str(((layout.get("xaxis") or {}).get("type")) or "date")
     fallback_unit = str((((layout.get("yaxis") or {}).get("title") or {}).get("text")) or "")
+    fallback_unit2 = str((((layout.get("yaxis2") or {}).get("title") or {}).get("text")) or "")
 
     if len(traces) == 1 and traces[0].get("type") == "heatmap":
         tr = traces[0]
@@ -362,7 +398,8 @@ def _initial_chart_readout(spec: Mapping) -> tuple[str, int, list[tuple[str, str
             return None
         last_x, last_z = valid[-1]
         meta = tr.get("meta") if isinstance(tr.get("meta"), Mapping) else {}
-        unit = str(meta["unit"]) if "unit" in meta else fallback_unit
+        tr_yaxis = str(tr.get("yaxis") or "y")
+        unit = str(meta["unit"]) if "unit" in meta else (fallback_unit2 if tr_yaxis == "y2" else fallback_unit)
         name = str(tr.get("name") or "净持仓分位")
         return str(last_x), len(valid), [(_heat_dot_color(last_z), name, _fmt_inspector_num(last_z, unit), None)]
 
@@ -390,7 +427,8 @@ def _initial_chart_readout(spec: Mapping) -> tuple[str, int, list[tuple[str, str
         ys = tr.get("y") or ()
         custom = tr.get("customdata") if isinstance(tr.get("customdata"), (list, tuple)) else ()
         meta = tr.get("meta") if isinstance(tr.get("meta"), Mapping) else {}
-        unit = str(meta["unit"]) if "unit" in meta else fallback_unit
+        tr_yaxis = str(tr.get("yaxis") or "y")
+        unit = str(meta["unit"]) if "unit" in meta else (fallback_unit2 if tr_yaxis == "y2" else fallback_unit)
         marker_color = (tr.get("marker") or {}).get("color")
         line_color = (tr.get("line") or {}).get("color")
         for idx, (xv, yv) in enumerate(zip(xs, ys)):
@@ -1102,6 +1140,181 @@ def _render_dealer_gex(module: Mapping, charts: Mapping) -> str:
                          subtitle="估算做市商净 Gamma 敞口（正值抑波、负值放大价格波动），仅作放大背景、不计入恢复计数")
 
 
+def _render_dark_pool(module: Mapping, charts: Mapping) -> str:
+    cards = list(module.get("cards") or ())
+    card_html = []
+    for c in cards:
+        cid = str(c.get("id") or "")
+        details = c.get("details") or {}
+        tags: tuple[tuple[str, str], ...] = ()
+        if cid == "DIX":
+            regime_zh = str(details.get("regime_zh") or "").strip()
+            if regime_zh:
+                tags = ((regime_zh, _DIX_REGIME_TAG_CLS.get(regime_zh, "")),)
+        elif cid == "SM_GEX":
+            if "negative_regime" in details and c.get("value") is not None:
+                tags = (
+                    ("负 Gamma 放大波动", "is-warn")
+                    if details.get("negative_regime")
+                    else ("正 Gamma 抑波缓冲", "is-accent"),
+                )
+        card_html.append(_render_card(c, extra_tags=tags))
+    parts = ['<div class="grid grid-2">' + "".join(card_html) + "</div>"]
+    parts.append(_render_charts_grid(module.get("chart_ids") or (), charts, single=True))
+    return _module_shell(
+        module["id"], module["title_zh"], "".join(parts),
+        title_en=str(module.get("title_en") or ""),
+        subtitle="追踪标普 500 暗池机构买盘意愿（DIX）与 SqueezeMetrics 日频做市商 Gamma 敞口，不改动原五阶段传导链公式",
+    )
+
+
+def _render_ai_summary(ai: Mapping | None) -> str:
+    if not isinstance(ai, Mapping):
+        return ""
+    status = str(ai.get("status") or "unavailable").strip()
+    trigger = str(ai.get("trigger") or "").strip()
+    trigger_zh = str(ai.get("trigger_zh") or "").strip()
+    status_zh = str(ai.get("status_zh") or "").strip()
+    headline = str(ai.get("headline") or "").strip()
+    disclaimer = str(ai.get("disclaimer_zh") or "本摘要由模型根据看板快照整理，仅供数据研究参考，不构成投资建议。").strip()
+
+    head_left = (
+        '<div class="ai-head-main">'
+        '<div class="ai-title-row">'
+        '<span class="ai-mark" aria-hidden="true"></span>'
+        '<h3>AI 每日白话总结</h3>'
+        '<span class="ai-en">DeepSeek Reasoner Daily Brief</span>'
+        '</div>'
+        '</div>'
+    )
+
+    if status in {"ready", "cached"} and headline:
+        tone = _tone(ai.get("tone"))
+        verdict_tag = str(ai.get("verdict_tag") or "").strip()
+        as_of = str(ai.get("as_of") or "—").strip()
+        model_name = str(ai.get("model") or "deepseek-reasoner").strip()
+        gen_time = _fmt_iso_minute(ai.get("generated_at_beijing"), "北京时间")
+        off_peak = bool(ai.get("off_peak"))
+        stale_report = bool(ai.get("stale_report"))
+        key_changes = [
+            str(item).strip() for item in (ai.get("key_changes") or ())
+            if isinstance(item, str) and item.strip()
+        ]
+        upcoming_risks = str(ai.get("upcoming_risks") or "").strip()
+        watch_checklist = [
+            str(item).strip() for item in (ai.get("watch_checklist") or ())
+            if isinstance(item, str) and item.strip()
+        ]
+
+        badge_parts = []
+        if verdict_tag:
+            badge_parts.append(_badge(verdict_tag, tone))
+        if trigger_zh:
+            trig_cls = "is-warn" if trigger == "alert_upgrade" else "is-accent"
+            badge_parts.append(f'<span class="micro-tag {trig_cls}">{_e(trigger_zh)}</span>')
+        if status == "cached":
+            badge_parts.append('<span class="micro-tag">沿用缓存</span>')
+        if stale_report:
+            badge_parts.append('<span class="micro-tag is-warn">报告已超 36 小时</span>')
+
+        meta_parts = [
+            f'<span>生成时间 <strong>{_e(gen_time)}</strong></span>',
+            f'<span>对应数据基准日 <strong>{_e(as_of)}</strong></span>',
+            f'<span>模型 <strong>{_e(model_name)}</strong></span>',
+        ]
+        if off_peak:
+            meta_parts.append('<span class="ai-offpeak-chip">低谷时段生成</span>')
+
+        changes_li = "".join(
+            f'<li><span class="ai-step-num">{idx}</span><span class="ai-item-text">{_e(text)}</span></li>'
+            for idx, text in enumerate(key_changes, start=1)
+        )
+        changes_body = (
+            f'<ol class="ai-changes-list">{changes_li}</ol>'
+            if changes_li else '<p class="ai-empty-note">当前周期暂无突出异动摘要。</p>'
+        )
+
+        risks_text = upcoming_risks or "未来 1–2 周暂无突出集中节点，继续跟踪常规国债结算与隔夜融资变化。"
+
+        check_li = "".join(
+            f'<li><span class="ai-check-box" aria-hidden="true"></span><span class="ai-item-text">{_e(text)}</span></li>'
+            for text in watch_checklist
+        )
+        check_body = (
+            f'<ul class="ai-check-list">{check_li}</ul>'
+            if check_li else '<p class="ai-empty-note">暂无补充观察项。</p>'
+        )
+
+        return (
+            f'<section class="module ai-summary-panel tone-{tone}" id="ai-summary" '
+            f'data-ai-status="{_e(status)}" aria-label="AI 每日白话总结">'
+            '<div class="ai-header">'
+            f'{head_left}'
+            f'<div class="ai-badges">{"".join(badge_parts)}</div>'
+            '</div>'
+            f'<div class="ai-meta tabular">{"".join(meta_parts)}</div>'
+            '<div class="ai-body">'
+            '<div class="ai-headline" data-ai-part="headline">'
+            '<div class="ai-kicker">一句话定性</div>'
+            f'<p class="ai-headline-text">{_e(headline)}</p>'
+            '</div>'
+            '<div class="ai-block ai-changes" data-ai-part="key-changes">'
+            '<h4 class="ai-block-title">最值得盯的关键变化</h4>'
+            f'{changes_body}'
+            '</div>'
+            '<div class="ai-bottom-grid">'
+            '<div class="ai-block ai-risks" data-ai-part="upcoming-risks">'
+            '<h4 class="ai-block-title">未来 1–2 周重点防什么</h4>'
+            f'<p class="ai-risks-text">{_e(risks_text)}</p>'
+            '</div>'
+            '<div class="ai-block ai-checklist" data-ai-part="watch-checklist">'
+            '<h4 class="ai-block-title">白话观察清单</h4>'
+            f'{check_body}'
+            '</div>'
+            '</div>'
+            '</div>'
+            f'<div class="ai-foot"><span>{_e(disclaimer)}</span></div>'
+            '</section>'
+        )
+
+    if status == "unconfigured":
+        return (
+            '<section class="module ai-summary-panel is-placeholder tone-gray" id="ai-summary" '
+            'data-ai-status="unconfigured" aria-label="AI 每日白话总结">'
+            '<div class="ai-header">'
+            f'{head_left}'
+            '<div class="ai-badges"><span class="micro-tag">待配置密钥</span></div>'
+            '</div>'
+            '<div class="ai-placeholder-body">'
+            '<p>配置 <code>DEEPSEEK_API_KEY</code> 后，系统将在 DeepSeek 低谷半价时段'
+            '（早盘后 07:00–08:55、晚间 22:00–23:55 北京时间，以及低谷告警升级时）自动生成直白的每日总结。</p>'
+            '<p>总结生成与页面每小时刷新完全解耦、零阻塞；未配置密钥时，全站量化指标与交互图表照常运行。</p>'
+            '</div>'
+            '</section>'
+        )
+
+    tag_label = trigger_zh or status_zh or "总结暂不可用"
+    if trigger == "disabled":
+        note = "当前构建已暂停 AI 总结调用且暂无可沿用的历史报告；重新启用后将在下一个低谷半价窗口自动生成，全站量化数据不受影响。"
+    elif trigger in {"peak_hours", "outside_schedule"}:
+        note = "当前处于非定时汇总时段且暂无可沿用的历史报告；系统将在下一个低谷半价窗口（07:00–08:55 或 22:00–23:55 北京时间）自动生成直白总结。"
+    else:
+        note = "当前 AI 总结暂不可用且暂无可沿用的历史缓存；系统将在下一个低谷半价窗口（07:00–08:55 或 22:00–23:55 北京时间）自动重试，全站量化数据不受影响。"
+
+    return (
+        '<section class="module ai-summary-panel is-placeholder tone-gray" id="ai-summary" '
+        'data-ai-status="unavailable" aria-label="AI 每日白话总结">'
+        '<div class="ai-header">'
+        f'{head_left}'
+        f'<div class="ai-badges"><span class="micro-tag">{_e(tag_label)}</span></div>'
+        '</div>'
+        '<div class="ai-placeholder-body">'
+        f'<p>{_e(note)}</p>'
+        '</div>'
+        '</section>'
+    )
+
+
 def _render_recovery(module: Mapping, charts: Mapping) -> str:
     cards = list(module.get("cards") or ())
     data = module.get("data") or {}
@@ -1246,6 +1459,8 @@ def _render_module(module: Mapping, charts: Mapping) -> str:
         return _render_market_tape(module, charts)
     if mid == "dealer-gex":
         return _render_dealer_gex(module, charts)
+    if mid == "dark-pool-dix":
+        return _render_dark_pool(module, charts)
     if mid == "recovery":
         return _render_recovery(module, charts)
     if mid == "liquidity-calendar":
@@ -1422,7 +1637,11 @@ def render_dashboard_html(view_model: Mapping) -> str:
             if sid == "overview":
                 rank = {mid: i for i, mid in enumerate(_OVERVIEW_ORDER)}
                 sec_mods.sort(key=lambda m: rank.get(m.get("id"), 99))
-            inner = "".join(_render_module(m, charts) for m in sec_mods)
+                inner = _render_ai_summary(view_model.get("ai_summary")) + "".join(
+                    _render_module(m, charts) for m in sec_mods
+                )
+            else:
+                inner = "".join(_render_module(m, charts) for m in sec_mods)
         if inner:
             sec_en_html = f'<span class="zone-en">{_e(stitle_en)}</span>' if stitle_en else ""
             section_blocks.append(
@@ -1497,7 +1716,7 @@ def render_dashboard_html(view_model: Mapping) -> str:
         f"<p><strong>免责声明：</strong>{_e(disclaimer)}</p>"
         "<p><strong>公开数据来源：</strong>美联储（H.4.1 周报、政策利率与 FOMC 日程）、纽约联储、圣路易斯联储（FRED）、"
         "美国财政部（DTS 与国债拍卖）、美国商品期货交易委员会（CFTC）、芝加哥期权交易所（CBOE）、"
-        "道富环球投资（SSGA）、雅虎财经及主流加密衍生品公开资金费率接口。</p>"
+        "道富环球投资（SSGA）、SqueezeMetrics、雅虎财经及主流加密衍生品公开资金费率接口。</p>"
         "</div>"
         "</footer>\n"
         f'<script id="mfc-view-model" type="application/json">{payload}</script>\n'

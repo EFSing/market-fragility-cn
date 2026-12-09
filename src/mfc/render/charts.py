@@ -7,7 +7,7 @@ from mfc.metrics._inputs import bars_by_day, dated, dollars, priority, spread
 from mfc.metrics.conditions import FUNDING_RATES, FUNDING_VOLUMES, OAS_IDS
 from mfc.metrics.crowding import price_ratio
 from mfc.metrics.engine import merge_market_series
-from mfc.metrics.stats import realized_vol_bp
+from mfc.metrics.stats import moving_average, realized_vol_bp
 from mfc.sources.fred_catalog import CATALOG
 
 # 浅色金融研报风高对比专业色板
@@ -130,6 +130,32 @@ def _chart(id, title, traces, unit, **kwargs):
 def _pairs(points, *, scale=1):
     rows = points.values() if isinstance(points, dict) else points
     return [(point.observation_date, point.value * scale) for point in rows]
+
+
+def _dark_pool_chart(history, as_of):
+    rows = [row for row in history if row.observation_date <= as_of][-508:]
+    averages = moving_average([row.dix_pct for row in rows], 5)[-504:]
+    rows = rows[-504:]
+    dix = trace("DIX 暗池指数", [(row.observation_date, row.dix_pct) for row in rows], unit="%")
+    average = trace("DIX 5 日均线", [(row.observation_date, value) for row, value in zip(rows, averages)],
+                    unit="%", color=PALETTE[1])
+    average["line"]["dash"] = "dash"
+    spx = trace("标普 500（SPX）", [(row.observation_date, row.spx) for row in rows], unit="点", color=REF_SLATE)
+    spx.update(yaxis="y2", opacity=.65)
+    chart = _chart("dark-pool-dix-chart", "暗池买入指数（DIX）与标普 500 走势（SqueezeMetrics）",
+                   [dix, average, spx], "%", thresholds=((45, PALETTE[0]), (40, WARN_YELLOW)))
+    chart.layout["yaxis2"] = {
+        **chart.layout["yaxis"],
+        "title": {"text": "点", "standoff": 6, "font": {"color": "#475569", "size": 11}},
+        "overlaying": "y", "side": "right", "showgrid": False, "zeroline": False, "automargin": False,
+        "separatethousands": True,
+    }
+    chart.layout["margin"]["r"] = 66
+    for note, label in zip(chart.layout["annotations"], ("45% 强承接参考", "40% 弱承接警戒")):
+        note["text"] = label
+        note["x"] = 0.01
+        note["xanchor"] = "left"
+    return chart
 
 
 def _bands():
@@ -301,6 +327,8 @@ def build_charts(metrics, inputs) -> dict[str, Chart]:
         add(f"gex-{id.lower()}", f"{id} 各行权价做市商净 Gamma 敞口（Dealer GEX）",
             [trace("净 Gamma 敞口", scaled, kind="bar", unit="百万美元", color=bar_colors)], "百万美元",
             axis="linear", x_label="行权价（美元）")
+    dix_chart = _dark_pool_chart(inputs.dix_history, as_of)
+    charts[dix_chart.id] = dix_chart
     curve = max((row for row in inputs.vix_curve if row.observation_date <= as_of),
                 key=lambda row: row.observation_date, default=None)
     add("vix-curve", "VIX 波动率期限结构（VIX9D / VIX / VIX3M）", [

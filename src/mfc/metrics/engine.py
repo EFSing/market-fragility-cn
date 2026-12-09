@@ -6,6 +6,7 @@ from mfc.models import TimeSeries
 from mfc.sources.cboe import VixTermPoint
 from mfc.sources.crypto import FundingObservation
 from mfc.sources.fed_official import FomcCalendar
+from mfc.sources.squeezemetrics import DixObservation
 from mfc.sources.ssga import SpyConcentrationHistory
 from mfc.sources.treasury import Auction, merge_auctions
 from mfc.sources.yahoo import OptionChain, PriceBar
@@ -14,6 +15,7 @@ from .amplifiers import DealerGex, GexSnapshot, MarketTape, RecoverySignals, dea
 from .calendar import LiquidityCalendar, liquidity_calendar
 from .conditions import FundingLocus, SectionResult, backstop_tools, balance_sheet, credit_conditions, funding_locus, rates_conditions
 from .crowding import AiBreadth, SpyConcentrationResult, ai_breadth, basis_trade_proxy, cftc_positions, spy_concentration
+from .dark_pool import DarkPoolMetrics, compute_dark_pool
 from .fragility_chain import ChainResult, compute_fragility_chain
 from .fsi import FsiResult, compute_fsi
 from .funding_pressure import FundingPressure, compute_funding_pressure
@@ -42,6 +44,8 @@ class MetricsInputs:
     gex_history: tuple[GexSnapshot, ...] = ()
     dash_history: tuple[DashSnapshot, ...] = ()
     fed_iorb: TimeSeries | None = None
+    dix_history: tuple[DixObservation, ...] = ()
+    dix_cached: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +70,7 @@ class DashboardMetrics:
     chain: ChainResult
     calendar: LiquidityCalendar
     recent_changes: RecentChanges
+    dark_pool: DarkPoolMetrics
 
 
 def merge_market_series(inputs: MetricsInputs) -> dict[str, TimeSeries]:
@@ -118,5 +123,6 @@ def evaluate_dashboard(inputs: MetricsInputs, *, as_of: date, risk_free_rate: fl
     calendar = liquidity_calendar(settlements, inputs.fomc, as_of=as_of)
     recent = what_changed(series, as_of=as_of, current_chain=snapshot_from_chain(chain),
                           snapshots=inputs.dash_history)
+    dark_pool = compute_dark_pool(inputs.dix_history, as_of=as_of, cached=inputs.dix_cached)
     return DashboardMetrics(as_of, fsi, lpi, tail, funding, locus, backstops, balance, credit, rates, positions,
-                            basis, concentration, breadth, tape, gex, recovery, chain, calendar, recent)
+                            basis, concentration, breadth, tape, gex, recovery, chain, calendar, recent, dark_pool)

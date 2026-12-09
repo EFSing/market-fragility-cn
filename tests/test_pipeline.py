@@ -7,11 +7,13 @@ import re
 
 import pytest
 
+from mfc.ai_summary import PUBLIC_FIELDS, build_summary_snapshot
 from mfc.health import HealthRegistry, result
 from mfc.models import SourceStatus
 from mfc.pipeline import build_fixture_inputs, collect_live_inputs, run_build
 from mfc.render import render_dashboard_html
 from mfc.sources._series_cache import merge_cache
+from mfc.sources.squeezemetrics import DIX_SOURCE_ID
 from mfc.sources.yahoo import DAILY_TICKERS, WEEKLY_TICKERS
 from mfc.state_store import StateStore
 
@@ -33,14 +35,19 @@ def test_temporary_outputs_stay_outside_archive(tmp_path):
         assert not tmp_path.resolve().is_relative_to(archive.resolve())
 
 
-def test_fixture_build_exposes_twenty_modules_and_complete_json_contract(tmp_path, dates_and_inputs):
+def test_fixture_build_exposes_twenty_one_modules_and_complete_json_contract(tmp_path, dates_and_inputs):
     stamp, inputs = dates_and_inputs
     output = tmp_path / "dashboard.json"
+    public_summary = tmp_path / "ai-summary.json"
     build = run_build(output, tmp_path / "unused", fixture=True, save_state=False,
-                      as_of=stamp.date(), inputs=inputs)
+                      as_of=stamp.date(), inputs=inputs, ai_summary_output=public_summary)
     model = loads(output.read_text(encoding="utf-8"))
     assert model == build.view_model and model["schema_version"] == 1 and model["mode"] == "fixture"
-    assert len(model["modules"]) == len({module["id"] for module in model["modules"]}) == 20
+    assert len(model["modules"]) == len({module["id"] for module in model["modules"]}) == 21
+    assert len(model["charts"]) == 38 and sum(len(module["cards"]) for module in model["modules"]) == 109
+    summary = loads(public_summary.read_text(encoding="utf-8"))
+    assert summary == model["ai_summary"] and set(summary) == set(PUBLIC_FIELDS)
+    assert summary["status"] == "ready" and summary["model"] == "deepseek-reasoner（演练样例）"
     assert len(inputs.market) == 40 and len(inputs.cftc) >= 40 and len(inputs.auctions) >= 700
     assert model["built_at"]["beijing"].endswith("+08:00")
     for module in model["modules"]:
@@ -74,6 +81,38 @@ def test_fixture_build_exposes_twenty_modules_and_complete_json_contract(tmp_pat
     assert all(model["charts"][id]["data"] for id in model["chart_interactions"]["funding_charts"])
     assert dumps(model, ensure_ascii=False, allow_nan=False)
     assert not (tmp_path / "unused").exists()
+
+    module_ids = [module["id"] for module in model["modules"]]
+    assert module_ids[module_ids.index("dealer-gex"):module_ids.index("recovery") + 1] == [
+        "dealer-gex", "dark-pool-dix", "recovery",
+    ]
+    dark = _module(model, "dark-pool-dix")
+    assert dark["section"] == "amplifiers" and dark["chart_ids"] == ["dark-pool-dix-chart"]
+    assert build.health[DIX_SOURCE_ID].status == SourceStatus.LIVE and len(inputs.dix_history) >= 800
+    assert [card["code_ref"] for card in dark["cards"]] == ["DIX", "SM_GEX"]
+    assert re.fullmatch(r"\d+\.\d%", dark["cards"][0]["display_value"])
+    assert re.fullmatch(r"[+-]\d+\.\d\d 十亿美元", dark["cards"][1]["display_value"])
+    chart = model["charts"]["dark-pool-dix-chart"]
+    assert [len(trace["x"]) for trace in chart["data"]] == [504, 504, 504]
+    assert {line["y0"] for line in chart["layout"]["shapes"]} == {40, 45}
+    assert chart["data"][1]["line"]["dash"] == "dash" and chart["data"][2]["yaxis"] == "y2"
+    yaxis2 = chart["layout"]["yaxis2"]
+    assert yaxis2["title"]["text"] == "点" and yaxis2["fixedrange"] and not yaxis2["showgrid"]
+    assert yaxis2["overlaying"] == "y" and yaxis2["side"] == "right"
+
+    snapshot = build_summary_snapshot(model)
+    assert len(snapshot["fragility_chain"]["stages"]) == 5
+    assert len(snapshot["funding_pressure"]["legs"]) == 3
+    assert len(snapshot["recovery"]["votes"]) == 5
+    assert snapshot["dark_pool"]["DIX"]["ma_5"] == dark["cards"][0]["details"]["ma_5"]
+    assert set(snapshot["dealer_gex"]) == {"SPY_GEX", "QQQ_GEX"}
+    assert {item["id"] for item in snapshot["notable_indicators"]} == {
+        item["id"] for module in model["modules"] for item in module["cards"]
+        if item["state"] in {"watch", "elevated", "stress"}
+    }
+    end = (stamp.date() + timedelta(days=14)).isoformat()
+    assert snapshot["upcoming_calendar_14d"]
+    assert all(model["as_of"] <= event["event_date"] <= end for event in snapshot["upcoming_calendar_14d"])
 
 
 def test_one_missing_leg_leaves_other_series_and_html_valid(tmp_path, dates_and_inputs):
@@ -179,6 +218,7 @@ def test_live_orchestration_wires_every_source_with_isolated_provider_failure(
     provider("CryptoSource", fetch=lambda id, **kw: feed("crypto:" + id, sample.funding_rates[id]))
     provider("CftcSource", fetch_tff=lambda **kw: feed("cftc:tff", sample.cftc), fetch_disaggregated=unexpected)
     provider("SsgaSource", fetch=lambda **kw: feed("ssga:spy", sample.spy_holdings))
+    provider("SqueezeMetricsSource", fetch=lambda **kw: feed(DIX_SOURCE_ID, sample.dix_history))
     provider("YahooSource",
              fetch_history=lambda id, **kw: feed(f"yahoo:price:{id}", sample.market[id][-2:]),
              fetch_option_expirations=lambda id: feed(f"yahoo:expirations:{id}",
@@ -194,6 +234,7 @@ def test_live_orchestration_wires_every_source_with_isolated_provider_failure(
     assert len(collected.option_chains) == len(sample.option_chains)
     assert collected.cftc == sample.cftc and collected.spy_holdings == sample.spy_holdings
     assert collected.vix_curve == sample.vix_curve and collected.funding_rates == sample.funding_rates
+    assert collected.dix_history == sample.dix_history and health.snapshot()[DIX_SOURCE_ID].status == SourceStatus.LIVE
     assert health.snapshot()["cftc:disaggregated"].status == SourceStatus.UNAVAILABLE
     expected = {"providers": 3, "yahoo_history": 2, "options": 2} if low_memory else {
         "providers": 10, "yahoo_history": 6, "options": 4,

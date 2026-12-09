@@ -17,10 +17,15 @@ def main() -> int:
     parser.add_argument("--data-dir", type=Path, default=Path("data"), help="数据与缓存目录")
     parser.add_argument("--fixture", action="store_true", help="使用合成数据进行全离线演练")
     parser.add_argument("--no-save-state", action="store_true", help="使用临时缓存副本，保留现有本地状态")
+    parser.add_argument("--ai-summary-output", type=Path, help="写出脱敏后的 AI 总结 JSON")
+    parser.add_argument("--force-ai-summary", action="store_true", help="手动触发 AI 总结，允许在高峰时段调用")
+    parser.add_argument("--no-ai-summary", action="store_true", help="暂停调用总结服务并复用已有缓存")
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    report = run_build(args.output, args.data_dir, fixture=args.fixture, save_state=not args.no_save_state)
+    report = run_build(args.output, args.data_dir, fixture=args.fixture, save_state=not args.no_save_state,
+                       ai_summary_output=args.ai_summary_output, force_ai_summary=args.force_ai_summary,
+                       enable_ai_summary=False if args.no_ai_summary else None)
     counts = {status: sum(row.status.value == status for row in report.health.values())
               for status in ("live", "cached", "stale", "unavailable")}
     print(f"已生成 {report.output.resolve()}")

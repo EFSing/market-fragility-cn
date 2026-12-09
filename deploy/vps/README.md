@@ -1,6 +1,6 @@
 # Google VPS 每小时构建与 GitHub Pages 发布
 
-Google VPS 每小时采集数据并生成中文静态看板。发布门禁核对标题、20 个模块、内嵌视图模型、裸露的异常占位文本和有效数据源数。通过后，发布器把页面写入临时 Git 仓库，创建根提交，再覆盖远端 Pages 分支。线上分支只有一个可达提交，旧的不可达对象由托管平台回收。采集缓存、健康记录和历史状态留在 VPS 本地。
+Google VPS 每小时采集数据并生成中文静态看板。发布门禁核对标题、21 个模块、内嵌视图模型、裸露的异常占位文本和有效数据源数。通过后，发布器把页面和公开 AI 总结写入临时 Git 仓库，创建根提交，再覆盖远端 Pages 分支。线上分支只有一个可达提交，旧的不可达对象由托管平台回收。采集缓存、健康记录和历史状态留在 VPS 本地。
 
 ## 1. 准备环境
 
@@ -33,6 +33,14 @@ MFCN_RETRY_ENABLED=1
 4. 将服务文件安装到 systemd 后，可由部署负责人手动启动一次服务创建页面分支。分支首次出现后，在目标仓库的 **Settings → Pages** 中选择 **Deploy from a branch**，设置为 `gh-pages` 与 `/(root)`。可选 `MFCN_INCLUDE_HEALTH=1` 会在页面旁发布只含汇总计数和发布时间的 `health-summary.json`。 [GitHub Deploy Keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys) · [GitHub Pages 发布分支](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
 ## 3. 安装并启动定时器
+
+AI 总结也从 `/etc/market-fragility-cn.env` 读取可选配置。
+
+- `DEEPSEEK_API_KEY` 提供总结服务密钥，留空时沿用本地报告或展示占位。
+- `DEEPSEEK_MODEL` 默认使用 `deepseek-reasoner`。
+- `MFCN_AI_SUMMARY_ENABLED` 默认 `1`，设为 `0` 时仅读取已有报告。
+
+调度按北京时间运行，工作日 09:00–12:00 和 14:00–18:00 跳过 API 调用。公开 `ai-summary.json` 随页面发布，调度状态存于 `$DATA_DIR/ai-summary.json`。
 
 ~~~bash
 sudo install -m 0644 deploy/vps/market-fragility-cn.{service,timer} /etc/systemd/system/

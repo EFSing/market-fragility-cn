@@ -10,13 +10,14 @@ from tempfile import TemporaryDirectory
 
 from ._fixture import build_fixture_inputs
 from ._temporary import scratch_parent
+from .ai_summary import build_ai_summary, to_public_ai_summary
 from .health import HealthRegistry, result
 from .http_client import HttpClient
 from .metrics import DashboardMetrics, MetricsInputs, evaluate_dashboard
 from .metrics.amplifiers import load_gex_history, update_gex_history
 from .metrics.fragility_chain import update_chain_state
 from .metrics.what_changed import load_dash_snapshots, snapshot_from_chain, update_dash_state
-from .models import FetchResult, SourceHealthRecord, utc_now
+from .models import FetchResult, SourceHealthRecord, SourceStatus, utc_now
 from .sources.cboe import CboeSource
 from .sources.cftc import CftcSource
 from .sources.crypto import CryptoSource
@@ -24,6 +25,7 @@ from .sources.fed_official import FedOfficialSource
 from .sources.fred import FredSource
 from .sources.fred_catalog import FRED_IDS
 from .sources.nyfed import NYFedSource
+from .sources.squeezemetrics import DIX_MAX_AGE_DAYS, DIX_SOURCE_ID, SqueezeMetricsSource
 from .sources.ssga import SsgaSource
 from .sources.treasury import TreasurySource
 from .sources.yahoo import DAILY_TICKERS, OPTION_TICKERS, WEEKLY_TICKERS, YahooSource
@@ -77,7 +79,8 @@ def _yahoo_bundle(yahoo, health, as_of, *, low_memory=False):
     return prices, tuple(value.data for value in fetched.values() if value.data is not None)
 
 
-def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClient | None = None) -> MetricsInputs:
+def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClient | None = None,
+                        save_state: bool = True) -> MetricsInputs:
     client = client or HttpClient(timeout=(4, 8), max_attempts=2)
     low_memory = os.getenv("MFCN_LOW_MEMORY") == "1"
     fred = FredSource(client, health)
@@ -85,6 +88,7 @@ def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClie
     treasury = TreasurySource(client, health)
     cboe, ssga = CboeSource(client, health, fred), SsgaSource(client, health)
     crypto, cftc = CryptoSource(client, health), CftcSource(client, health)
+    dix = SqueezeMetricsSource(client, health)
     request = {
         "fred": partial(fred.fetch_many, workers=2 if low_memory else 8),
         "nyfed:sofr": nyfed.fetch_sofr, "nyfed:bgcr": nyfed.fetch_bgcr,
@@ -95,6 +99,7 @@ def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClie
         "treasury:upcoming": treasury.fetch_upcoming, "cboe:term_structure": cboe.fetch_term_structure,
         "ssga:spy": ssga.fetch, "cftc:tff": cftc.fetch_tff, "cftc:disaggregated": cftc.fetch_disaggregated,
         "crypto:BTC": partial(crypto.fetch, "BTC"), "crypto:ETH": partial(crypto.fetch, "ETH"),
+        DIX_SOURCE_ID: partial(dix.fetch, save_state=save_state),
     }
     jobs = {key: partial(callback, as_of=as_of) for key, callback in request.items()}
     jobs["yahoo"] = partial(_yahoo_bundle, YahooSource(health), health, as_of, low_memory=low_memory)
@@ -104,6 +109,7 @@ def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClie
         if (feed := _data(data.get(f"nyfed:{id}"))) is not None:
             rates[id] = feed
     market, options = data.get("yahoo", ({}, ()))
+    dix_data = data.get(DIX_SOURCE_ID)
     return MetricsInputs(
         fred=_series(data.get("fred")), h41=_series(data.get("fed:h41")), nyfed=rates,
         market=market, option_chains=options,
@@ -112,6 +118,7 @@ def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClie
         funding_rates={id: _data(data.get(f"crypto:{id}")) or () for id in ("BTC", "ETH")},
         vix_curve=_data(data.get("cboe:term_structure")) or (), spy_holdings=_data(data.get("ssga:spy")),
         dts=_data(data.get("treasury:dts")), fomc=_data(data.get("fed:fomc")), fed_iorb=_data(data.get("fed:iorb")),
+        dix_history=_data(dix_data) or (), dix_cached=bool(dix_data and dix_data.status == SourceStatus.CACHED),
     )
 
 
@@ -125,11 +132,11 @@ def _copy_input_state(source: Path, scratch: Path, *, include_local_state=True):
 
 
 def _fixture_health(inputs, health, as_of, *, cached_fred):
-    def record(key, data=None, *, day=None, stamp=None, age=7, frequency="日频"):
+    def record(key, data=None, *, day=None, stamp=None, age=7, frequency="日频", cached=False):
         if data is not None and hasattr(data, "observation_date"):
             day, stamp = data.observation_date, data.fetched_at
         result(health, key, data, as_of=as_of, frequency=frequency, max_age_days=age,
-               observation_date=day, fetched_at=stamp)
+               observation_date=day, fetched_at=stamp, cached=cached)
 
     if not cached_fred:
         for id in FRED_IDS:
@@ -160,9 +167,17 @@ def _fixture_health(inputs, health, as_of, *, cached_fred):
                age=400, frequency="公布日程")
     if inputs.spy_holdings and inputs.spy_holdings.observations:
         record("ssga:spy", inputs.spy_holdings.observations[-1])
+    dix = next((row for row in reversed(inputs.dix_history) if row.observation_date <= as_of), None)
+    record(DIX_SOURCE_ID, dix, age=DIX_MAX_AGE_DAYS, cached=inputs.dix_cached)
 
 
-def _build(output, store, as_of, inputs, fixture, save_state):
+def _write_json(output, payload):
+    with atomic_text(output) as file:
+        dump(payload, file, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        file.write("\n")
+
+
+def _build(output, store, as_of, inputs, fixture, save_state, ai_summary_output, force_ai_summary, enable_ai_summary):
     from .render import render_dashboard_html
 
     health = HealthRegistry(store)
@@ -174,7 +189,7 @@ def _build(output, store, as_of, inputs, fixture, save_state):
             inputs = replace(inputs, fred=_series(fred.fetch_many(as_of=as_of)))
         _fixture_health(inputs, health, as_of, cached_fred=cached)
     elif inputs is None:
-        inputs = collect_live_inputs(health, as_of=as_of)
+        inputs = collect_live_inputs(health, as_of=as_of, save_state=save_state)
     else:
         _fixture_health(inputs, health, as_of, cached_fred=False)
     inputs = replace(inputs, gex_history=inputs.gex_history or load_gex_history(store),
@@ -190,11 +205,15 @@ def _build(output, store, as_of, inputs, fixture, save_state):
     records = health.snapshot()
     model = build_view_model(metrics, inputs, records, built_at=utc_now(),
                              chain_events=payload.get("events", ()), fixture=fixture)
-    with atomic_text(output) as file:
-        if output.suffix.casefold() == ".json":
-            dump(model, file, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-            file.write("\n")
-        else:
+    model["ai_summary"] = to_public_ai_summary(build_ai_summary(
+        model, store, fixture=fixture, save_state=save_state, force=force_ai_summary, enabled=enable_ai_summary,
+    ))
+    if ai_summary_output is not None:
+        _write_json(ai_summary_output, model["ai_summary"])
+    if output.suffix.casefold() == ".json":
+        _write_json(output, model)
+    else:
+        with atomic_text(output) as file:
             file.write(render_dashboard_html(model))
     return BuildResult(output, metrics, records, model)
 
@@ -202,14 +221,20 @@ def _build(output, store, as_of, inputs, fixture, save_state):
 def run_build(
     output: Path | str = "dist/index.html", data_dir: Path | str = "data", *,
     fixture: bool = False, save_state: bool = True, as_of: date | None = None,
-    inputs: MetricsInputs | None = None,
+    inputs: MetricsInputs | None = None, ai_summary_output: Path | None = None,
+    force_ai_summary: bool = False, enable_ai_summary: bool | None = None,
 ) -> BuildResult:
     output, data_dir = Path(output), Path(data_dir)
     as_of = as_of or utc_now().date()
+    if ai_summary_output is not None:
+        ai_summary_output = Path(ai_summary_output)
+        if ai_summary_output.resolve() in {output.resolve(), StateStore(data_dir).path("ai-summary").resolve()}:
+            raise ValueError("公开总结必须使用独立于页面和本地总结缓存的路径")
+    summary_options = (ai_summary_output, force_ai_summary, enable_ai_summary)
     if save_state and not fixture:
-        return _build(output, StateStore(data_dir), as_of, inputs, fixture, save_state)
+        return _build(output, StateStore(data_dir), as_of, inputs, fixture, save_state, *summary_options)
     with TemporaryDirectory(prefix="mfcn-build-", dir=scratch_parent()) as folder:
         scratch = Path(folder)
         if not fixture or os.environ.get("MFCN_FORCE_FRED_CACHE") == "1":
             _copy_input_state(data_dir, scratch, include_local_state=not fixture)
-        return _build(output, StateStore(scratch), as_of, inputs, fixture, save_state)
+        return _build(output, StateStore(scratch), as_of, inputs, fixture, save_state, *summary_options)

@@ -14,6 +14,8 @@ STATE_FILES = {
     "spy-concentration-history": "spy-concentration-history.json",
     "dash-state": "dash-state.json",
     "gex-history": "gex-history.json",
+    "dix-history": "dix-history.json",
+    "ai-summary": "ai-summary.json",
 }
 
 # 所有实例共享同一锁，覆盖线程内的读取、合并、替换事务。

@@ -15,11 +15,14 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from mfc._temporary import scratch_parent
+from mfc.ai_summary import PUBLIC_FIELDS, contains_private_text
 
 if __package__:
-    from .refresh_guard import DEFAULT_MIN_HEALTHY, HEALTH_STATES, GuardError, health_statuses, read_health, validate_html
+    from .refresh_guard import (DEFAULT_MIN_HEALTHY, HEALTH_STATES, GuardError, _decode_object, _read_bounded,
+                                health_statuses, read_health, validate_html)
 else:
-    from refresh_guard import DEFAULT_MIN_HEALTHY, HEALTH_STATES, GuardError, health_statuses, read_health, validate_html
+    from refresh_guard import (DEFAULT_MIN_HEALTHY, HEALTH_STATES, GuardError, _decode_object, _read_bounded,
+                               health_statuses, read_health, validate_html)
 
 
 class PublishError(RuntimeError):
@@ -84,9 +87,28 @@ def _public_health(path: Path) -> str:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
 
 
+def _public_ai_summary(path: Path) -> bytes:
+    content = _read_bounded(path, 512 * 1024)
+    try:
+        raw = content.decode("utf-8")
+        payload = _decode_object(raw, "AI 总结")
+    except ValueError as exc:
+        raise PublishError("AI 总结须为有效的 UTF-8 JSON 对象") from exc
+    api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
+    if contains_private_text(raw, api_key) or contains_private_text(json.dumps(payload, ensure_ascii=False), api_key):
+        raise PublishError("AI 总结包含敏感内容")
+    version = payload.get("schema_version")
+    if type(version) is not int or version != 1:
+        raise PublishError("AI 总结 schema_version 须为 1")
+    if set(payload).difference(PUBLIC_FIELDS):
+        raise PublishError("AI 总结包含非公开字段")
+    return content
+
+
 def publish_gh_pages(
     html: Path | str, *, remote: str = "origin", remote_url: str | None = None,
     branch: str = "gh-pages", include_health: Path | str | None = None,
+    include_ai_summary: Path | str | None = None,
     message: str = "Publish market fragility dashboard", dry_run: bool = False,
     min_live_or_cached: int = DEFAULT_MIN_HEALTHY, require_live: bool = False,
     repository: Path | None = None,
@@ -101,6 +123,7 @@ def publish_gh_pages(
     # 同一份通过门禁的字节直接用于提交，避免校验后重新读取被更换的文件。
     page = validate_html(html, min_live_or_cached, require_live=require_live)
     published_health = _public_health(Path(include_health)) if include_health is not None else None
+    published_ai = _public_ai_summary(Path(include_ai_summary)) if include_ai_summary is not None else None
     if not dry_run:
         destination = _destination(repo, remote, remote_url)
     with TemporaryDirectory(prefix="mfcn-publish-", dir=scratch_parent()) as scratch:
@@ -112,6 +135,9 @@ def publish_gh_pages(
         if published_health is not None:
             (work / "health-summary.json").write_bytes(published_health.encode("utf-8"))
             files.append("health-summary.json")
+        if published_ai is not None:
+            (work / "ai-summary.json").write_bytes(published_ai)
+            files.append("ai-summary.json")
         git_options = (
             "-c", "core.autocrlf=false", "-c", f"core.attributesFile={os.devnull}",
             "-c", f"core.hooksPath={work / 'disabled-hooks'}",
@@ -138,6 +164,7 @@ def main(argv=None) -> int:
     remote.add_argument("--remote-url", help="显式指定推送地址")
     parser.add_argument("--branch", default="gh-pages")
     parser.add_argument("--include-health", type=Path, help="生成脱敏的 health-summary.json")
+    parser.add_argument("--include-ai-summary", type=Path, help="发布已通过脱敏校验的 ai-summary.json")
     parser.add_argument("--message", default="Publish market fragility dashboard")
     parser.add_argument("--dry-run", action="store_true", help="仅构造并验证本地根提交")
     parser.add_argument("--min-live-or-cached", type=int, default=DEFAULT_MIN_HEALTHY)
