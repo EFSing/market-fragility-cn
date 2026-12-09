@@ -426,7 +426,7 @@ def test_request_tracks_previous_report_without_changing_market_hash(model, tmp_
     requests_seen = []
 
     def post(url, *, json, timeout, **kwargs):
-        assert timeout == 120 and json["max_tokens"] == 6144
+        assert timeout == 180 and json["max_tokens"] == 16384
         assert "response_format" not in json and "temperature" not in json
         requests_seen.append(json["messages"][-1]["content"])
         return response()
@@ -457,9 +457,9 @@ def test_request_tracks_previous_report_without_changing_market_hash(model, tmp_
 
 def test_summary_settings_enforce_timeout_and_token_bounds(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_TIMEOUT_SECONDS", "1")
-    monkeypatch.setenv("DEEPSEEK_MAX_TOKENS", "20000")
+    monkeypatch.setenv("DEEPSEEK_MAX_TOKENS", "50000")
     settings = SummarySettings.from_env()
-    assert (settings.timeout, settings.max_tokens) == (15, 16384)
+    assert (settings.timeout, settings.max_tokens) == (15, 32768)
 
 
 def test_schema_v1_cache_bootstraps_during_off_peak_outside_scheduled_slots(model, tmp_path, monkeypatch):
@@ -542,7 +542,7 @@ def test_no_key_disabled_unchanged_and_fixture_paths_do_not_call_api(model, tmp_
     monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
     monkeypatch.setenv("MFCN_AI_SUMMARY_ENABLED", "0")
     monkeypatch.setenv("DEEPSEEK_TIMEOUT_SECONDS", "not-a-number")
-    assert SummarySettings.from_env().timeout == 120
+    assert SummarySettings.from_env().timeout == 180
     assert build_ai_summary(model, store, now=now, force=True)["trigger"] == "disabled"
     sample = build_ai_summary(model, store, now=now, fixture=True, force=True)
     assert sample["model"] == "deepseek-reasoner（演练样例）" and sample["status"] == "ready"

@@ -19,8 +19,8 @@ from .state_store import StateStore
 BEIJING = timezone(timedelta(hours=8))
 DISCLAIMER = "本总结基于公开市场脆弱性数据由 DeepSeek 推理模型整理，衡量系统容错缓冲而非涨跌预测，仅供数据研究参考，不构成任何投资或买卖建议。"
 DEFAULT_MODEL = "deepseek-reasoner"
-DEFAULT_MAX_TOKENS = 6144
-DEFAULT_TIMEOUT = 120
+DEFAULT_MAX_TOKENS = 16384
+DEFAULT_TIMEOUT = 180
 SCHEMA_VERSION = 2
 TRIGGER_LABELS = {
     "manual": "手动更新", "alert_upgrade": "告警升级加更", "morning_window": "早盘汇总",
@@ -75,9 +75,10 @@ regime_tilt 为 4–40 字的连续倾向，例如“维持「转谨慎」，向
 verdict_tag 为 2–16 字的简短标签。
 stance_zh 为 8–100 字的一句话风险立场。
 headline 为 30–240 字，先给当前档位、核心理由、相对上期变化和离改判还差什么。
-sections 是依次包含 funding、equity_dark_pool、credit_calendar 的三项列表。每项恰含 id、title、body，标题 4–30 字，正文 60–550 字。
+sections 是依次包含 funding、equity_dark_pool、credit_calendar 的三项列表。每项恰含 id、title、body，标题 4–30 字，正文 60–550 字；每节正文直接切入内容，不必在句首重复“资金面：”等小标题。
 downgrade_conditions 与 upgrade_conditions 各含 2–4 条字符串，每条 8–160 字。
-data_caveats 为 8–260 字，说明数据时差及信息边界。"""
+data_caveats 为 8–260 字，说明数据时差及信息边界。
+思考过程请精炼高效，避免逐条复述原始数字，尽早收敛输出最终 JSON。"""
 LOGGER = logging.getLogger(__name__)
 
 
@@ -105,7 +106,7 @@ class SummarySettings:
             model=os.getenv("DEEPSEEK_MODEL", "").strip() or DEFAULT_MODEL,
             base_url=os.getenv("DEEPSEEK_BASE_URL", "").strip() or "https://api.deepseek.com",
             timeout=_bounded_env("DEEPSEEK_TIMEOUT_SECONDS", DEFAULT_TIMEOUT, 15, 300),
-            max_tokens=_bounded_env("DEEPSEEK_MAX_TOKENS", DEFAULT_MAX_TOKENS, 1024, 16384),
+            max_tokens=_bounded_env("DEEPSEEK_MAX_TOKENS", DEFAULT_MAX_TOKENS, 1024, 32768),
             enabled=os.getenv("MFCN_AI_SUMMARY_ENABLED", "1") != "0" if enabled is None else enabled,
         )
 
@@ -493,8 +494,12 @@ def _request_summary(snapshot: dict, settings: SummarySettings, *, previous_repo
         headers={"Authorization": f"Bearer {settings.api_key}"}, timeout=settings.timeout,
     )
     if response.status_code != 200:
-        raise ValueError("总结服务返回非 200 状态")
-    return parse_summary_content(response.json()["choices"][0]["message"]["content"], api_key=settings.api_key)
+        raise ValueError(f"总结服务返回非 200 状态（{response.status_code}）")
+    choice = response.json()["choices"][0]
+    content = choice["message"].get("content")
+    if not content:
+        raise ValueError(f"总结响应正文为空（finish_reason={choice.get('finish_reason')}）")
+    return parse_summary_content(content, api_key=settings.api_key)
 
 
 def to_public_ai_summary(record: dict) -> dict:
@@ -611,8 +616,8 @@ def build_ai_summary(view_model: dict, store: StateStore, *, fixture: bool = Fal
         try:
             previous_report = _pick(prev, *PREVIOUS_FIELDS) if prev is not None else None
             report = _request_summary(snapshot, settings, previous_report=previous_report)
-        except (requests.RequestException, OSError, ValueError, KeyError, IndexError, TypeError, RecursionError):
-            LOGGER.warning("DeepSeek 总结生成失败，继续检查本地缓存。")
+        except (requests.RequestException, OSError, ValueError, KeyError, IndexError, TypeError, RecursionError) as exc:
+            LOGGER.warning("DeepSeek 总结生成失败（%s），继续检查本地缓存。", type(exc).__name__)
             trigger = "request_failed"
         else:
             generated = _beijing(now or utc_now())
