@@ -24,7 +24,7 @@ from .sources.cftc import CftcSource
 from .sources.crypto import CryptoSource
 from .sources.fed_official import FedOfficialSource
 from .sources.fred import FredSource
-from .sources.fred_catalog import FRED_IDS
+from .sources.fred_catalog import CATALOG, FRED_IDS
 from .sources.nyfed import NYFedSource
 from .sources.squeezemetrics import DIX_MAX_AGE_DAYS, DIX_SOURCE_ID, SqueezeMetricsSource
 from .sources.ssga import SsgaSource
@@ -82,16 +82,20 @@ def _yahoo_bundle(yahoo, health, as_of, *, low_memory=False):
 
 def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClient | None = None,
                         save_state: bool = True) -> MetricsInputs:
-    client = client or HttpClient(timeout=(4, 8), max_attempts=2)
+    if client is None:
+        client = HttpClient(timeout=(4, 8), max_attempts=2)
+        fred_client = HttpClient(timeout=(5, 25), max_attempts=2)
+    else:
+        fred_client = client
     low_memory = os.getenv("MFCN_LOW_MEMORY") == "1"
-    fred = FredSource(client, health)
+    fred = FredSource(fred_client, health)
     nyfed, fed = NYFedSource(client, health), FedOfficialSource(client, health)
     treasury = TreasurySource(client, health)
     cboe, ssga = CboeSource(client, health, fred), SsgaSource(client, health)
     crypto, cftc = CryptoSource(client, health), CftcSource(client, health)
     dix = SqueezeMetricsSource(client, health)
     request = {
-        "fred": partial(fred.fetch_many, workers=2 if low_memory else 8),
+        "fred": partial(fred.fetch_many, workers=4 if low_memory else 8),
         "nyfed:sofr": nyfed.fetch_sofr, "nyfed:bgcr": nyfed.fetch_bgcr,
         "nyfed:NYFED_REPO": nyfed.fetch_repo, "nyfed:NYFED_ON_RRP": nyfed.fetch_on_rrp,
         "fed:h41": fed.fetch_h41, "fed:iorb": fed.fetch_iorb, "fed:fomc": fed.fetch_fomc,
@@ -133,16 +137,18 @@ def _copy_input_state(source: Path, scratch: Path, *, include_local_state=True):
 
 
 def _fixture_health(inputs, health, as_of, *, cached_fred):
-    def record(key, data=None, *, day=None, stamp=None, age=7, frequency="日频", cached=False):
+    def record(key, data=None, *, day=None, stamp=None, age=7, frequency="日频", cached=False,
+               discontinued_after=None):
         if data is not None and hasattr(data, "observation_date"):
             day, stamp = data.observation_date, data.fetched_at
         result(health, key, data, as_of=as_of, frequency=frequency, max_age_days=age,
-               observation_date=day, fetched_at=stamp, cached=cached)
+               observation_date=day, fetched_at=stamp, cached=cached, discontinued_after=discontinued_after)
 
     if not cached_fred:
         for id in FRED_IDS:
             item = inputs.fred.get(id)
-            record(f"fred:{id}", item, age=item.max_age_days if item else 7)
+            record(f"fred:{id}", item, age=item.max_age_days if item else 7,
+                   discontinued_after=CATALOG[id].discontinued_after)
     for group, prefix in ((inputs.nyfed, "nyfed"), (inputs.h41, "fed:h41"), (inputs.cftc, "cftc")):
         for id, feed in group.items():
             record(f"{prefix}:{id}", feed, age=feed.max_age_days)

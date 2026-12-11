@@ -18,6 +18,7 @@ class SeriesSpec:
     role: Literal["state", "context"]
     official_url: str
     provider: Literal["FRED", "NY Fed"]
+    discontinued_after: date | None = None
 
 
 PERCENT = ("Percent", "%", 1.0)
@@ -38,13 +39,15 @@ def spec(
     id: str, zh: str, en: str, block: str, start: str, unit=PERCENT,
     frequency: str = DAILY, days: int = 5, role: Literal["state", "context"] = "state",
     provider: Literal["FRED", "NY Fed"] = "FRED",
+    discontinued_after: str | None = None,
 ) -> SeriesSpec:
     url = (
         f"https://fred.stlouisfed.org/series/{id}" if provider == "FRED"
         else "https://www.newyorkfed.org/markets/reference-rates/bgcr"
     )
     return SeriesSpec(id, zh, en, block, *unit, frequency, days,
-                      date.fromisoformat(start), role, url, provider)
+                      date.fromisoformat(start), role, url, provider,
+                      date.fromisoformat(discontinued_after) if discontinued_after is not None else None)
 
 
 # ICE BofA 序列的起始日为核验时公开窗口的首个观测日，公开窗口会滚动。
@@ -53,7 +56,7 @@ _ICE_START = "2023-12-05"
 CATALOG = {item.id: item for item in (
     spec("SOFR", "有担保隔夜融资利率", "Secured Overnight Financing Rate", "funding", "2018-04-03"),
     spec("IORB", "准备金余额利率", "Interest Rate on Reserve Balances (IORB Rate)", "funding", "2021-07-29", frequency=DAILY_7, days=10),
-    spec("IOER", "超额准备金利率（已停更）", "Interest Rate on Excess Reserves (IOER Rate) (DISCONTINUED)", "funding", "2008-10-09", frequency=DAILY_7, days=30, role="context"),
+    spec("IOER", "超额准备金利率（已停更）", "Interest Rate on Excess Reserves (IOER Rate) (DISCONTINUED)", "funding", "2008-10-09", frequency=DAILY_7, days=30, role="context", discontinued_after="2021-07-28"),
     spec("DFF", "联邦基金有效利率（日历日）", "Federal Funds Effective Rate", "funding", "1954-07-01", frequency=DAILY_7, role="context"),
     spec("TGCRRATE", "三方一般抵押品利率", "Tri-Party General Collateral Rate", "funding", "2018-04-02"),
     spec("EFFR", "有效联邦基金利率", "Effective Federal Funds Rate", "funding", "2000-07-03"),
@@ -104,7 +107,7 @@ CATALOG = {item.id: item for item in (
     spec("DFII10", "10 年期通胀保值美债恒定期限实际收益率", "Market Yield on U.S. Treasury Securities at 10-Year Constant Maturity, Quoted on an Investment Basis, Inflation-Indexed", "rates", "2003-01-02"),
     spec("T10YIE", "10 年期盈亏平衡通胀率", "10-Year Breakeven Inflation Rate", "rates", "2003-01-02"),
     spec("THREEFYTP10", "10 年期零息债券期限溢价", "Term Premium on a 10 Year Zero Coupon Bond", "rates", "1990-01-02", SPREAD, DAILY, 14),
-    spec("TASACBW027SBOG", "美国商业银行持有的国债和机构证券", "Treasury and Agency Securities, All Commercial Banks", "rates", "1973-01-03", BILLIONS, WED_AVG, 14, "context"),
+    spec("TASACBW027SBOG", "美国商业银行持有的国债和机构证券", "Treasury and Agency Securities, All Commercial Banks", "rates", "1973-01-03", BILLIONS, WED_AVG, 18, "context"),
     spec("DTWEXBGS", "名义广义美元指数", "Nominal Broad U.S. Dollar Index", "rates", "2006-01-02", ("Index Jan 2006=100", "指数点（2006 年 1 月=100）", 1.0), DAILY, 8, "context"),
     spec("VIXCLS", "Cboe 波动率指数 VIX", "CBOE Volatility Index: VIX", "vol", "1990-01-02", INDEX, DAILY_CLOSE, 5, "context"),
     spec("VXVCLS", "Cboe 标普 500 三个月波动率指数", "CBOE S&P 500 3-Month Volatility Index", "vol", "2007-12-04", INDEX, DAILY_CLOSE, 5, "context"),

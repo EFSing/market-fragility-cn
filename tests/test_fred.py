@@ -1,9 +1,10 @@
 import csv
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
 from mfc.models import SourceStatus
+from mfc.sources._series_cache import merge_cache
 from mfc.sources.fred import FredSource, parse_fred_csv
 from mfc.sources.fred_catalog import CATALOG, FRED_IDS
 
@@ -18,7 +19,8 @@ def test_catalog_covers_every_listed_identifier():
     assert {id: CATALOG[id].max_age_days for id in (
         "SOFR", "IORB", "DCPF3M", "DTB3", "DTWEXBGS", "THREEFYTP10", "WALCL", "NFCI", "TASACBW027SBOG"
     )} == {"SOFR": 5, "IORB": 10, "DCPF3M": 7, "DTB3": 7, "DTWEXBGS": 8,
-           "THREEFYTP10": 14, "WALCL": 12, "NFCI": 14, "TASACBW027SBOG": 14}
+           "THREEFYTP10": 14, "WALCL": 12, "NFCI": 14, "TASACBW027SBOG": 18}
+    assert CATALOG["IOER"].discontinued_after == date(2021, 7, 28)
 
 
 def test_parse_missing_duplicate_and_bom():
@@ -66,3 +68,68 @@ def test_concurrent_series_isolation(registry, stamp):
     assert tuple(data) == ("SOFR", "WALCL", "BGCR")
     assert data["WALCL"].data.latest.value == 6789
     assert data["SOFR"].status == data["BGCR"].status == SourceStatus.UNAVAILABLE
+
+
+@pytest.mark.parametrize(("age", "expected"), [(16, SourceStatus.LIVE), (19, SourceStatus.STALE)])
+def test_h8_freshness_window(registry, mock_http, age, expected):
+    client = mock_http(["observation_date,TASACBW027SBOG\n2026-11-25,4123\n"])
+    observation_date = date(2026, 11, 25)
+    fetched = FredSource(client, registry).fetch("TASACBW027SBOG", as_of=observation_date + timedelta(days=age))
+    assert fetched.status == expected
+    assert fetched.health.delay_days == age
+
+
+IOER_END = date(2021, 7, 28)
+IOER_CSV = "observation_date,IOER\n2021-07-28,0.15\n"
+
+
+def test_ioer_complete_archive_skips_http_and_respects_forced_cache(registry, mock_http, monkeypatch, stamp):
+    path = registry.store.data_dir / "fred-cache" / "IOER.csv"
+    merge_cache(path, {"IOER": {IOER_END: 0.15}}, stamp)
+    client = mock_http([])
+    source = FredSource(client, registry)
+
+    live = source.fetch("IOER", as_of=stamp.date())
+    assert live.status == SourceStatus.LIVE
+    assert live.health.delay_days is None and live.health.error is None
+    assert live.health.fetched_at == stamp
+
+    monkeypatch.setenv("MFCN_FORCE_FRED_CACHE", "1")
+    cached = source.fetch("IOER", as_of=stamp.date())
+    assert cached.status == SourceStatus.CACHED
+    assert cached.health.delay_days is None
+    assert cached.data == live.data
+    assert client.calls == []
+
+
+@pytest.mark.parametrize("existing_cache", ["missing", "incomplete", "malformed"])
+def test_ioer_fetch_completes_archive(registry, mock_http, stamp, existing_cache):
+    path = registry.store.data_dir / "fred-cache" / "IOER.csv"
+    if existing_cache == "incomplete":
+        merge_cache(path, {"IOER": {date(2021, 6, 1): 0.10}}, stamp)
+    elif existing_cache == "malformed":
+        path.parent.mkdir()
+        path.write_text("observation_date,IOER\ninvalid,0.15\n", encoding="utf-8")
+    client = mock_http([IOER_CSV])
+    source = FredSource(client, registry)
+
+    fetched = source.fetch("IOER", as_of=stamp.date())
+    assert fetched.status == SourceStatus.LIVE
+    assert fetched.health.delay_days is None and fetched.health.error is None
+    assert fetched.data.observation_date == IOER_END
+    assert source.fetch("IOER", as_of=stamp.date()).data == fetched.data
+    assert len(client.calls) == 1
+
+
+@pytest.mark.parametrize(("observation", "expected"), [
+    (date(2021, 6, 1), SourceStatus.STALE),
+    (date(2021, 7, 27), SourceStatus.CACHED),
+])
+def test_ioer_incomplete_archive_falls_back_with_actual_delay(registry, mock_http, stamp, observation, expected):
+    path = registry.store.data_dir / "fred-cache" / "IOER.csv"
+    merge_cache(path, {"IOER": {observation: 0.10}}, stamp)
+    client = mock_http([OSError("offline")])
+    fetched = FredSource(client, registry).fetch("IOER", as_of=stamp.date())
+    assert len(client.calls) == 1
+    assert fetched.status == expected
+    assert fetched.health.delay_days == (stamp.date() - observation).days

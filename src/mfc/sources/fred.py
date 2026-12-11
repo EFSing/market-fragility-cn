@@ -51,9 +51,18 @@ class FredSource:
         error = None
         points = {}
         values = None
-        if os.getenv("MFCN_FORCE_FRED_CACHE") == "1":
+        force_cache = os.getenv("MFCN_FORCE_FRED_CACHE") == "1"
+        if spec.discontinued_after is not None and not force_cache:
+            try:
+                archive = read_cache(path, (id,))[id]
+            except (OSError, ValueError, csv.Error):
+                archive = {}
+            if archive and max(archive) >= spec.discontinued_after:
+                points = archive
+                cached = False
+        if force_cache:
             error = "已启用 FRED 离线缓存模式"
-        else:
+        elif cached:
             try:
                 # 保持 Requests 原生 User-Agent。当前 FRED 对完全省略该头的请求读超时。
                 response = self.client.get(f"{FRED_CSV}?id={id}")
@@ -71,7 +80,7 @@ class FredSource:
                 points = {day: SeriesPoint(day, value, fetched_at) for day, value in values.items()}
                 cached = False
                 error = f"FRED 缓存写入失败: {exc}"
-        else:
+        elif cached:
             try:
                 points = read_cache(path, (id,))[id]
                 if not points:
@@ -79,7 +88,8 @@ class FredSource:
             except (OSError, ValueError, csv.Error) as exc:
                 error = f"{error}；FRED 缓存读取失败: {exc}"
         return series_result(self.health, name, self._series(spec, points), frequency=spec.frequency,
-                             max_age_days=spec.max_age_days, as_of=as_of, cached=cached, error=error)
+                             max_age_days=spec.max_age_days, as_of=as_of, cached=cached, error=error,
+                             discontinued_after=spec.discontinued_after)
 
     @staticmethod
     def _series(spec: SeriesSpec, points: dict[date, SeriesPoint]) -> TimeSeries:

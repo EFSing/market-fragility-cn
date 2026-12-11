@@ -67,13 +67,19 @@ def result[T](
     cached: bool = False,
     expired: bool = False,
     error: str | None = None,
+    discontinued_after: date | None = None,
 ) -> FetchResult[T]:
     checked_at = checked_at or utc_now()
     as_of = as_of or checked_at.date()
+    effective_as_of = as_of
     delay = observation_age(observation_date, as_of) if observation_date is not None else None
+    if discontinued_after is not None and observation_date is not None:
+        effective_as_of = min(as_of, discontinued_after)
+        if observation_date >= discontinued_after:
+            delay = None
     if data is None or observation_date is None or fetched_at is None:
         status = SourceStatus.UNAVAILABLE
-    elif expired or not is_fresh(observation_date, as_of, max_age_days):
+    elif expired or not is_fresh(observation_date, effective_as_of, max_age_days):
         status = SourceStatus.STALE
     else:
         status = SourceStatus.CACHED if cached else SourceStatus.LIVE
@@ -86,7 +92,7 @@ def result[T](
 def series_result(
     registry: HealthRegistry, source: str, series: TimeSeries | None, *,
     frequency: str, max_age_days: int, as_of: date | None = None,
-    cached: bool = False, error: str | None = None,
+    cached: bool = False, error: str | None = None, discontinued_after: date | None = None,
 ) -> FetchResult[TimeSeries]:
     return result(
         registry, source, series if series and series.points else None,
@@ -94,4 +100,5 @@ def series_result(
         observation_date=series.observation_date if series else None,
         fetched_at=series.fetched_at if series else None, as_of=as_of,
         cached=cached, error=error or (None if series and series.points else "无有效观测"),
+        discontinued_after=discontinued_after,
     )

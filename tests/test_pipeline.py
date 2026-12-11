@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, timedelta
 from json import dumps, loads
 from pathlib import Path
 from types import SimpleNamespace
@@ -75,6 +75,9 @@ def test_fixture_build_exposes_twenty_one_modules_and_complete_json_contract(tmp
         elif card["state"] == "watch":
             assert card["state_zh"] == "观察"
     assert len(model["health"]["rows"]) >= 120
+    ioer = next(row for row in model["health"]["rows"] if row["id"] == "fred:IOER")
+    assert build.health["fred:IOER"].status == SourceStatus.LIVE
+    assert ioer["delay_days"] is None and ioer["issue_zh"] == "历史归档（官方已停更）"
     assert _module(model, "lpi")["data"]["common_as_of_week"]
     assert _module(model, "spy-concentration")["data"]["sample_count"] == 47
     assert model["chart_interactions"]["funding_ranges"].keys() == {"3M", "6M", "1Y", "3Y"}
@@ -134,6 +137,17 @@ def test_one_missing_leg_leaves_other_series_and_html_valid(tmp_path, dates_and_
     assert loads(encoded) == build.view_model
 
 
+def test_fixture_keeps_ioer_archive_after_recent_history_rolls_forward(tmp_path):
+    build = run_build(tmp_path / "index.html", tmp_path / "data", fixture=True, as_of=date(2028, 1, 3))
+    ioer = build.health["fred:IOER"]
+    assert ioer.observation_date == date(2021, 7, 28)
+    assert ioer.status == SourceStatus.LIVE and ioer.delay_days is None
+    html = build.output.read_text(encoding="utf-8")
+    row = next(row for row in re.findall(r'<tr data-health-status="live">.*?</tr>', html) if "fred:IOER" in row)
+    assert 'data-label="延迟天数" class="num"><div class="td-val">—</div>' in row
+    assert "历史归档（官方已停更）" in row
+
+
 def test_force_cache_fixture_uses_seeded_cache_and_preserves_source_files(tmp_path, dates_and_inputs, monkeypatch):
     stamp, inputs = dates_and_inputs
     data = tmp_path / "data"
@@ -166,8 +180,9 @@ def test_state_writes_are_explicit_and_fixture_never_writes_production(tmp_path,
 
 
 @pytest.mark.parametrize("low_memory", (False, True))
+@pytest.mark.parametrize("inject_client", (False, True))
 def test_live_orchestration_wires_every_source_with_isolated_provider_failure(
-    tmp_path, dates_and_inputs, monkeypatch, low_memory,
+    tmp_path, dates_and_inputs, monkeypatch, low_memory, inject_client,
 ):
     stamp, sample = dates_and_inputs
     health = HealthRegistry(StateStore(tmp_path))
@@ -177,6 +192,17 @@ def test_live_orchestration_wires_every_source_with_isolated_provider_failure(
     monkeypatch.setenv("MFCN_LOW_MEMORY", "1" if low_memory else "0")
     worker_limits = {}
     original_jobs = pipe._run_jobs
+    client_type = pipe.HttpClient
+    created_clients, provider_args, fred_workers = [], {}, []
+
+    class InjectedClient(client_type):
+        def __bool__(self):
+            return False
+
+    def create_client(**kwargs):
+        client = client_type(**kwargs)
+        created_clients.append(client)
+        return client
 
     def record_workers(jobs, *args, workers, **kwargs):
         group = "providers" if "fred" in jobs else "yahoo_history" if "yahoo:price:SPY" in jobs else "options"
@@ -184,6 +210,7 @@ def test_live_orchestration_wires_every_source_with_isolated_provider_failure(
         return original_jobs(jobs, *args, workers=workers, **kwargs)
 
     monkeypatch.setattr(pipe, "_run_jobs", record_workers)
+    monkeypatch.setattr(pipe, "HttpClient", create_client)
 
     def feed(key, value):
         return result(health, key, value, frequency="日频", max_age_days=15, as_of=as_of,
@@ -193,13 +220,17 @@ def test_live_orchestration_wires_every_source_with_isolated_provider_failure(
         return {id: feed(f"{prefix}:{id}", data) for id, data in values.items()}
 
     def provider(name, **methods):
-        monkeypatch.setattr(pipe, name, lambda *args: SimpleNamespace(**methods))
+        def initialize(*args):
+            provider_args[name] = args
+            return SimpleNamespace(**methods)
+
+        monkeypatch.setattr(pipe, name, initialize)
 
     def unexpected(**kwargs):
         raise OSError("fixture connectivity")
 
     def fetch_fred(*, workers, **kwargs):
-        assert workers == (2 if low_memory else 8)
+        fred_workers.append(workers)
         return multiple("fred", sample.fred)
 
     provider("FredSource", fetch_many=fetch_fred)
@@ -226,7 +257,21 @@ def test_live_orchestration_wires_every_source_with_isolated_provider_failure(
              fetch_option_chain=lambda id, day, **kw: feed(f"yahoo:options:{id}:{day}",
                                                            next(item for item in sample.option_chains
                                                                 if item.symbol == id and item.expiration == day)))
-    collected = collect_live_inputs(health, as_of=as_of)
+    injected = InjectedClient() if inject_client else None
+    collected = collect_live_inputs(health, as_of=as_of, client=injected)
+    if inject_client:
+        assert created_clients == []
+        common_client = fred_client = injected
+    else:
+        common_client, fred_client = created_clients
+        assert common_client.timeout == (4, 8) and common_client.max_attempts == 2
+        assert fred_client.timeout == (5, 25) and fred_client.max_attempts == 2
+    assert provider_args["FredSource"] == (fred_client, health)
+    assert provider_args["YahooSource"] == (health,)
+    assert all(args[0] is common_client for name, args in provider_args.items()
+               if name not in {"FredSource", "YahooSource"})
+    assert fred_workers == [4 if low_memory else 8]
+    assert collected.fred == sample.fred
     assert collected.fed_iorb == sample.fed_iorb and len(collected.nyfed) == len(sample.nyfed)
     assert collected.h41 == sample.h41 and collected.dts == sample.dts
     assert collected.auctions == sample.auctions and collected.upcoming_auctions == sample.upcoming_auctions

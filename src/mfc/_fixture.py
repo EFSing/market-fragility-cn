@@ -25,7 +25,8 @@ def build_fixture_inputs(as_of: date) -> MetricsInputs:
     weeks = tuple(item.date() for item in pd.date_range(end=cutoff, periods=365, freq="W-WED"))
     fridays = tuple(item.date() for item in pd.date_range(end=cutoff, periods=365, freq="W-FRI"))
     quarters = tuple(item.date() for item in pd.date_range(end=cutoff, periods=38, freq="QS"))
-    calendar = tuple(cutoff - timedelta(days=i) for i in range(2100, -1, -1))
+    calendar_offsets = tuple(timedelta(days=i) for i in range(2100, -1, -1))
+    calendar = tuple(cutoff - offset for offset in calendar_offsets)
     rng = np.random.default_rng(2718)
     prices = {
         "SOFR": (3.98, .04), "IORB": (3.96, .02), "IOER": (2.2, .40), "DFF": (3.95, .08),
@@ -53,9 +54,10 @@ def build_fixture_inputs(as_of: date) -> MetricsInputs:
         days = (quarters if spec.frequency.startswith("Quarterly") else fridays
                 if spec.frequency.endswith("Friday") else weeks if spec.frequency.startswith("Weekly")
                 else calendar if spec.frequency.endswith("7-Day") else business)
+        if spec.discontinued_after is not None and spec.frequency.endswith("7-Day"):
+            archive_cutoff = min(cutoff, spec.discontinued_after)
+            days = tuple(archive_cutoff - offset for offset in calendar_offsets)
         days = tuple(day for day in days if day >= spec.start_date)
-        if id == "IOER":
-            days = tuple(day for day in days if day < date(2021, 7, 29))
         base, slope = prices.get(id, ((1200 + i * 20, 200) if "VOL" in id else (110 + 5 * i, 55)))
         x = np.arange(len(days))
         values = base + slope * (.52 * np.sin(x / (7 + i % 10)) + .32 * np.sin(x / 73) + .22 * x / max(len(x), 1))

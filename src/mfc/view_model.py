@@ -129,6 +129,10 @@ def _issue_label(row):
         return f"上游接口返回 HTTP {match.group(1)}"
     if error:
         return "上游请求或数据解析异常"
+    if row.status == SourceStatus.LIVE and row.source.startswith("fred:"):
+        spec = CATALOG.get(row.source.removeprefix("fred:"))
+        if spec and spec.discontinued_after is not None:
+            return "历史归档（官方已停更）"
     return "超过鲜度门槛" if row.status == SourceStatus.STALE else ""
 
 
