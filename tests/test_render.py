@@ -28,7 +28,7 @@ def test_light_theme_styles_and_plotly_light_palette(fixture_build):
     assert "color-scheme:dark" not in html and "#0d1117" not in html
 
     charts = fixture_build.view_model["charts"]
-    assert len(charts) == 39
+    assert len(charts) == 44
     for cid, spec in charts.items():
         layout = spec["layout"]
         assert layout["plot_bgcolor"] == "#ffffff", cid
@@ -53,28 +53,45 @@ def test_takeaway_prints_summary_once_and_uses_a_distinct_current_line(fixture_b
     assert summary not in current and "监测" in current
 
 
+def test_parallel_overview_links_to_independent_tracks_and_dated_credit_anchors(fixture_build):
+    soup = BeautifulSoup(fixture_build.output.read_text(encoding="utf-8"), "html.parser")
+    assert soup.select_one('.nav a[href="#parallel-stress"]')
+    assert [link["href"] for link in soup.select("#parallel-overview a")] == [
+        "#fragility-chain", "#corporate-private-credit", "#ai-capex-sensitivity"]
+    for mid, count in (("corporate-private-credit", 5), ("ai-capex-sensitivity", 4)):
+        assert len(soup.select(f"#{mid} .metric-card")) == count + 1
+        assert soup.select_one(f'#{mid} [data-inspector-for="{mid}-relative"]')
+        assert soup.select_one(f'#{mid} [data-inspector-for="{mid}-counts"]')
+    assert "待补验" in soup.select_one('[data-card-id="BANK_SPILLOVER"]').get_text()
+    assert soup.select_one('#corporate-private-credit a[href="#credit-effective-yields"]')
+    market_health = {row["id"]: row for row in fixture_build.view_model["health"]["rows"]}
+    for symbol in ("HYG", "LQD", "IEI", "BIZD", "BKLN", "KBE", "KRE", "DLR", "EQIX"):
+        row = market_health["yahoo:price:" + symbol]
+        assert row["status"] == "live" and row["lagging_market_close"] == (symbol == "KRE")
+
+
 def test_all_modules_cards_charts_and_permanent_two_line_explainers(fixture_build):
     html = fixture_build.output.read_text(encoding="utf-8")
     model = fixture_build.view_model
     soup = BeautifulSoup(html, "html.parser")
 
-    # 顶部导航 7 章节全部锚点有效
+    # 顶部导航 8 章节全部锚点有效
     nav_links = soup.select(".site-header .nav a[href^='#']")
-    assert len(nav_links) == 7
+    assert len(nav_links) == 8
     for link in nav_links:
         target_id = link["href"].lstrip("#")
         assert soup.find(id=target_id) is not None, target_id
 
-    # 21 个模块全部渲染
+    # 24 个模块全部渲染
     expected_modules = [m["id"] for m in model["modules"]]
-    assert len(expected_modules) == 21
+    assert len(expected_modules) == 24
     for mid in expected_modules:
         assert soup.find("section", id=mid) is not None, f"missing module {mid}"
 
-    # 112 张卡片全部渲染且每张均带有不可折叠常驻 2 行白话
+    # 123 张卡片全部渲染且每张均带有不可折叠常驻 2 行白话
     expected_cards = [c["id"] for m in model["modules"] for c in m["cards"]]
     rendered_cards = soup.select(".metric-card")
-    assert len(rendered_cards) == len(expected_cards) == 112
+    assert len(rendered_cards) == len(expected_cards) == 123
     for card_el in rendered_cards:
         explainer = card_el.select_one(".explainer")
         assert explainer is not None, card_el.get("data-card-id")
@@ -87,7 +104,7 @@ def test_all_modules_cards_charts_and_permanent_two_line_explainers(fixture_buil
         assert what_p.select_one(".exp-text").get_text(strip=True)
         assert curr_p.select_one(".exp-text").get_text(strip=True)
 
-    # 39 张图表容器完整对齐
+    # 44 张图表容器完整对齐
     chart_els = soup.select("[data-chart-id]")
     assert {el["data-chart-id"] for el in chart_els} == set(model["charts"].keys())
 
@@ -208,8 +225,8 @@ def test_bilingual_labels_and_chart_inspector_markup(fixture_build):
     model = fixture_build.view_model
     soup = BeautifulSoup(html, "html.parser")
 
-    # 全部 7 个章节与 21 个模块均有英文副标且前端完整渲染
-    assert len(model["sections"]) == 7
+    # 全部 8 个章节与 24 个模块均有英文副标且前端完整渲染
+    assert len(model["sections"]) == 8
     for sec in model["sections"]:
         assert sec.get("title_en"), sec["id"]
         zone = soup.select_one(f'section.zone#{sec["id"]} .zone-en')
@@ -221,12 +238,12 @@ def test_bilingual_labels_and_chart_inspector_markup(fixture_build):
         mod_en = soup.select_one(f"section.module#{panel_id} .module-en")
         assert mod_en is not None and mod_en.get_text(strip=True) == mod["title_en"]
 
-    # 112 张卡片均含 name_en 与精致英文副标，底部 2 行白话保持纯中文流畅表达
+    # 123 张卡片均含 name_en 与精致英文副标，底部 2 行白话保持纯中文流畅表达
     for mod in model["modules"]:
         for card in mod["cards"]:
             assert card.get("name_en"), card["id"]
     card_els = soup.select(".metric-card")
-    assert len(card_els) == 112
+    assert len(card_els) == 123
     for card_el in card_els:
         en_el = card_el.select_one(".card-en")
         assert en_el is not None and en_el.get_text(strip=True), card_el.get("data-card-id")
@@ -241,9 +258,9 @@ def test_bilingual_labels_and_chart_inspector_markup(fixture_build):
     assert stage_ens == ["Backdrop", "Repo strain", "Reserve scarcity", "Transmission", "Amplification"]
     assert len(soup.select(".chain-steps .stage-signals .sig-en")) >= 15
 
-    # 全部 39 张非空图表均带预填充读数条、◀/▶/最新步进按钮及键盘聚焦支持
+    # 全部 44 张非空图表均带预填充读数条、◀/▶/最新步进按钮及键盘聚焦支持
     inspectors = soup.select(".chart-inspector")
-    assert len(inspectors) == 39
+    assert len(inspectors) == 44
     for panel in soup.select(".chart-panel"):
         assert panel.get("tabindex") == "0"
         insp = panel.select_one(".chart-inspector")
@@ -262,9 +279,9 @@ def test_mobile_chart_height_lock_and_no_drag_zoom(fixture_build):
     model = fixture_build.view_model
     soup = BeautifulSoup(html, "html.parser")
 
-    # 全部 39 张图表强制锁定 dragmode=False / fixedrange=True / autosize=False
+    # 全部 44 张图表强制锁定 dragmode=False / fixedrange=True / autosize=False
     charts = model["charts"]
-    assert len(charts) == 39
+    assert len(charts) == 44
     for cid, spec in charts.items():
         layout = spec["layout"]
         assert layout["dragmode"] is False, cid
@@ -373,7 +390,7 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
     html = fixture_build.output.read_text(encoding="utf-8")
     soup = BeautifulSoup(html, "html.parser")
 
-    # 演练模式 ready 状态：位于 #overview 首位（紧接 #key-takeaway 之前），且不破坏 21 模块计数
+    # 演练模式 ready 状态：位于 #overview 首位（紧接 #key-takeaway 之前），且不破坏 24 模块计数
     overview = soup.select_one("section.zone#overview")
     overview_sections = [el.get("id") for el in overview.find_all("section", recursive=False)]
     assert overview_sections[0] == "ai-summary"
@@ -563,7 +580,7 @@ def test_dark_pool_module_facts_tags_and_dual_axis_chart(fixture_build):
     assert chart_spec["layout"]["yaxis2"]["side"] == "right"
     assert "__mfc_pin_marker_y2__" in html and "yaxis2.fixedrange" in html
 
-    # 全页 DOM 零重复 [id]（含 ai-summary 与 21 模块）
+    # 全页 DOM 零重复 [id]（含 ai-summary 与 24 模块）
     all_ids = [el["id"] for el in soup.find_all(id=True)]
     assert "ai-summary" in all_ids and "dark-pool-dix" in all_ids
     assert len(all_ids) == len(set(all_ids)), [x for x in all_ids if all_ids.count(x) > 1]

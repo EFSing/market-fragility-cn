@@ -13,6 +13,7 @@ import sys
 
 TITLE = "美股与美元流动性脆弱性看板"
 MODULE_IDS = frozenset((
+    "parallel-overview", "corporate-private-credit", "ai-capex-sensitivity",
     "fragility-chain", "fsi", "recent-changes", "key-takeaway", "lpi", "tail-returns",
     "funding-pressure", "reserves-gdp", "nyfed-repo", "funding-locus", "balance-sheet",
     "credit", "rates", "cftc-positioning", "spy-concentration", "ai-breadth",

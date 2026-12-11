@@ -33,7 +33,10 @@ def test_yahoo_price_baskets_and_real_weekly_session_dates(monkeypatch, registry
     basket = YahooSource(registry).fetch_baskets(as_of=stamp.date())
     assert tuple(basket) == (*WEEKLY_TICKERS, *DAILY_TICKERS)
     assert len(AI_TICKERS) == 19 and len(SECTOR_ETFS) == 11
-    assert len(calls) == 41
+    assert len(calls) == 50
+    for symbol in ("HYG", "LQD", "IEI", "BIZD", "BKLN", "KBE", "KRE", "DLR", "EQIX"):
+        assert basket[symbol].status == SourceStatus.LIVE
+        assert basket[symbol].data[-1].adjusted_close == 13.5
     assert {"RSP", "IWM", "GLD", "USO"} <= set(basket)
     assert all(kwargs["period"] == ("max" if ticker in (*WEEKLY_TICKERS, "^VIX") else "4y")
                for ticker, kwargs in calls)

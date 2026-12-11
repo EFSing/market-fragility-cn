@@ -29,7 +29,7 @@ from .sources.nyfed import NYFedSource
 from .sources.squeezemetrics import DIX_MAX_AGE_DAYS, DIX_SOURCE_ID, SqueezeMetricsSource
 from .sources.ssga import SsgaSource
 from .sources.treasury import TreasurySource
-from .sources.yahoo import DAILY_TICKERS, OPTION_TICKERS, WEEKLY_TICKERS, YahooSource
+from .sources.yahoo import OPTION_TICKERS, PRICE_TICKERS, WEEKLY_TICKERS, YahooSource
 from .state_store import STATE_FILES, StateStore, atomic_text
 from .view_model import build_view_model
 
@@ -66,7 +66,7 @@ def _run_jobs(jobs, health, as_of, *, workers):
 
 def _yahoo_bundle(yahoo, health, as_of, *, low_memory=False):
     price_jobs = {f"yahoo:price:{id}": partial(yahoo.fetch_history, id, as_of=as_of)
-                  for id in (*WEEKLY_TICKERS, *DAILY_TICKERS)}
+                  for id in PRICE_TICKERS}
     listings = {f"yahoo:expirations:{id}": partial(yahoo.fetch_option_expirations, id) for id in OPTION_TICKERS}
     bundle = _run_jobs({**price_jobs, **listings}, health, as_of, workers=2 if low_memory else 6)
     chains = {}
@@ -156,7 +156,7 @@ def _fixture_health(inputs, health, as_of, *, cached_fred):
         for id, feed in group.items():
             record(f"{prefix}:{id}", feed, age=feed.max_age_days,
                    frequency="Weekly" if prefix == "cftc" else feed.frequency)
-    for id in (*WEEKLY_TICKERS, *DAILY_TICKERS):
+    for id in PRICE_TICKERS:
         bars = inputs.market.get(id, ())
         weekly = id in WEEKLY_TICKERS
         record(f"yahoo:price:{id}", bars[-1] if bars else None, age=10 if weekly else 5,

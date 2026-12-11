@@ -134,7 +134,7 @@ def test_snapshot_hash_is_canonical_and_excludes_build_and_diagnostic_metadata()
     reverse = summary_snapshot_hash(dict(reversed(snapshot.items())))
     canonical = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     assert first == reverse == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    assert "private" not in canonical
+    assert "private failure details" not in canonical and "diagnostic" not in canonical
     model["built_at"] = {"utc": "2026-12-07T20:00:00+00:00"}
     model["health"]["rows"][0]["diagnostic"] = "new private details"
     assert summary_snapshot_hash(build_summary_snapshot(model)) == first
@@ -148,6 +148,26 @@ def dashboard():
     inputs = build_fixture_inputs(as_of)
     metrics = evaluate_dashboard(inputs, as_of=as_of)
     return build_view_model(metrics, inputs, {}, built_at=bj(7))
+
+
+def test_parallel_snapshot_and_prompt_keep_signals_and_official_yields_dated(dashboard):
+    from mfc.ai_summary import SYSTEM_PROMPT
+
+    snapshot = build_summary_snapshot(dashboard)
+    credit = snapshot["corporate_private_credit"]
+    assert len(credit["signals"]) == 5 and credit["evaluable_count"] == 4
+    assert credit["missing"] == ["BANK_SPILLOVER"]
+    bank = credit["signals"]["BANK_SPILLOVER"]
+    assert bank["lagging_market_close"] and bank["observation_date"] < snapshot["market_close_date"]
+    ai = snapshot["ai_capex_sensitivity"]
+    assert len(ai["signals"]) == ai["evaluable_count"] == 4
+    assert ai["signals"]["SMH_SPY_STRESS"]["details"]["change_60_pct"] is not None
+    for key in ("BAMLC0A0CMEY", "BAMLH0A0HYM2EY", "BAMLH0A3HYCEY"):
+        anchor = snapshot["credit_and_rates_always"][key]
+        assert anchor["observation_date"] and "lagging_market_close" in anchor
+    for text in ("美元体系流动性", "高利率下的企业/非银信用收紧", "AI 算力基建融资与盈利分化",
+                 "corporate_private_credit", "ai_capex_sensitivity", "待补验"):
+        assert text in SYSTEM_PROMPT
 
 
 def test_funding_snapshot_uses_regular_sessions_and_distinguishes_repo_dates(dashboard):

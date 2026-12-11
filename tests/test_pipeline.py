@@ -35,7 +35,7 @@ def test_temporary_outputs_stay_outside_archive(tmp_path):
         assert not tmp_path.resolve().is_relative_to(archive.resolve())
 
 
-def test_fixture_build_exposes_twenty_one_modules_and_complete_json_contract(tmp_path, dates_and_inputs):
+def test_fixture_build_exposes_all_modules_and_complete_json_contract(tmp_path, dates_and_inputs):
     stamp, inputs = dates_and_inputs
     output = tmp_path / "dashboard.json"
     public_summary = tmp_path / "ai-summary.json"
@@ -43,15 +43,18 @@ def test_fixture_build_exposes_twenty_one_modules_and_complete_json_contract(tmp
                       as_of=stamp.date(), inputs=inputs, ai_summary_output=public_summary)
     model = loads(output.read_text(encoding="utf-8"))
     assert model == build.view_model and model["schema_version"] == 1 and model["mode"] == "fixture"
-    assert len(model["modules"]) == len({module["id"] for module in model["modules"]}) == 21
-    assert len(model["charts"]) == 39 and sum(len(module["cards"]) for module in model["modules"]) == 112
+    assert len(model["modules"]) == len({module["id"] for module in model["modules"]}) == 24
+    assert len(model["charts"]) == 44 and sum(len(module["cards"]) for module in model["modules"]) == 123
     summary = loads(public_summary.read_text(encoding="utf-8"))
     assert summary == model["ai_summary"] and set(summary) == set(PUBLIC_FIELDS)
     assert summary["status"] == "ready" and summary["model"] == "deepseek-reasoner（演练样例）"
-    assert len(inputs.market) == 41 and len(inputs.cftc) >= 40 and len(inputs.auctions) >= 700
+    assert len(inputs.market) == 50 and len(inputs.cftc) >= 40 and len(inputs.auctions) >= 700
     assert model["built_at"]["beijing"].endswith("+08:00")
     for module in model["modules"]:
-        assert module["cards"]
+        if module["id"] == "parallel-overview":
+            assert len(module["data"]["lines"]) == 3
+        else:
+            assert module["cards"]
         assert module["title_en"].strip()
         for card in module["cards"]:
             assert card["name_en"].strip()

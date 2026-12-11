@@ -20,6 +20,7 @@ from .fragility_chain import ChainResult, compute_fragility_chain
 from .fsi import FsiResult, compute_fsi
 from .funding_pressure import FundingPressure, compute_funding_pressure
 from .lpi import LpiResult, TailReturnCell, compute_lpi, conditional_tail_returns
+from .parallel_stress import StressTrack, parallel_stress
 from .stats import Indicator
 from .what_changed import DashSnapshot, RecentChanges, snapshot_from_chain, what_changed
 
@@ -71,6 +72,8 @@ class DashboardMetrics:
     calendar: LiquidityCalendar
     recent_changes: RecentChanges
     dark_pool: DarkPoolMetrics
+    corporate_private_credit: StressTrack
+    ai_capex_sensitivity: StressTrack
     market_close_date: date | None = None
     market_close_symbol: str | None = None
 
@@ -111,6 +114,7 @@ def evaluate_dashboard(inputs: MetricsInputs, *, as_of: date, risk_free_rate: fl
     basis = basis_trade_proxy(inputs.cftc, as_of=as_of)
     concentration = spy_concentration(inputs.spy_holdings, as_of=as_of)
     breadth = ai_breadth(inputs.market, as_of=as_of)
+    corporate, capex = parallel_stress(inputs.market, breadth, as_of=as_of)
     tape = market_tape(inputs.market, as_of=as_of)
     gex = {
         ticker: dealer_gex(ticker, inputs.option_chains, as_of=as_of, risk_free_rate=risk_free_rate,
@@ -130,4 +134,4 @@ def evaluate_dashboard(inputs: MetricsInputs, *, as_of: date, risk_free_rate: fl
     dark_pool = compute_dark_pool(inputs.dix_history, as_of=as_of, cached=inputs.dix_cached)
     return DashboardMetrics(as_of, fsi, lpi, tail, funding, locus, backstops, balance, credit, rates, positions,
                             basis, concentration, breadth, tape, gex, recovery, chain, calendar, recent, dark_pool,
-                            close, symbol)
+                            corporate, capex, close, symbol)
