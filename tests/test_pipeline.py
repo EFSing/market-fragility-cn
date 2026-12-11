@@ -44,11 +44,11 @@ def test_fixture_build_exposes_twenty_one_modules_and_complete_json_contract(tmp
     model = loads(output.read_text(encoding="utf-8"))
     assert model == build.view_model and model["schema_version"] == 1 and model["mode"] == "fixture"
     assert len(model["modules"]) == len({module["id"] for module in model["modules"]}) == 21
-    assert len(model["charts"]) == 38 and sum(len(module["cards"]) for module in model["modules"]) == 109
+    assert len(model["charts"]) == 39 and sum(len(module["cards"]) for module in model["modules"]) == 112
     summary = loads(public_summary.read_text(encoding="utf-8"))
     assert summary == model["ai_summary"] and set(summary) == set(PUBLIC_FIELDS)
     assert summary["status"] == "ready" and summary["model"] == "deepseek-reasoner（演练样例）"
-    assert len(inputs.market) == 40 and len(inputs.cftc) >= 40 and len(inputs.auctions) >= 700
+    assert len(inputs.market) == 41 and len(inputs.cftc) >= 40 and len(inputs.auctions) >= 700
     assert model["built_at"]["beijing"].endswith("+08:00")
     for module in model["modules"]:
         assert module["cards"]
@@ -245,7 +245,8 @@ def test_live_orchestration_wires_every_source_with_isolated_provider_failure(
     provider("TreasurySource", fetch_dts=lambda **kw: feed("treasury:dts", sample.dts),
              fetch_coupon_auctions=lambda **kw: feed("treasury:coupons", sample.auctions),
              fetch_upcoming=lambda **kw: feed("treasury:upcoming", sample.upcoming_auctions))
-    provider("CboeSource", fetch_term_structure=lambda **kw: feed("cboe:term_structure", sample.vix_curve))
+    provider("CboeSource", fetch_indices=lambda **kw: {},
+             resolve_term_structure=lambda *args, **kw: feed("cboe:term_structure", sample.vix_curve))
     provider("CryptoSource", fetch=lambda id, **kw: feed("crypto:" + id, sample.funding_rates[id]))
     provider("CftcSource", fetch_tff=lambda **kw: feed("cftc:tff", sample.cftc), fetch_disaggregated=unexpected)
     provider("SsgaSource", fetch=lambda **kw: feed("ssga:spy", sample.spy_holdings))

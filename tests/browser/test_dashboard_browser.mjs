@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import {
-  SCREENSHOT_DIR,
   assertNoHorizontalOverflow,
   launchBrowser,
   openDashboard,
@@ -25,7 +23,33 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
   const server = await startHtmlServer(htmlPath);
   const browser = await launchBrowser();
   try {
-    mkdirSync(SCREENSHOT_DIR, { recursive: true });
+    async function verifyEffectiveYields(page, width) {
+      const inspector = page.locator('[data-inspector-for="credit-effective-yields"]');
+      const panel = page.locator('#credit-effective-yields');
+      await panel.scrollIntoViewIfNeeded();
+      assert.deepEqual(await panel.locator('.legendtext').allTextContents(), ['投资级（IG）', '高收益（HY）', 'CCC 及以下']);
+      const index = async () => Number(await inspector.getAttribute('data-pinned-index'));
+      const latest = await index();
+      const plot = panel.locator('.nsewdrag');
+      const box = await plot.boundingBox();
+      await plot.click({position: {x: box.width * .5, y: box.height * .55}});
+      await page.waitForFunction((end) =>
+        Number(document.querySelector('[data-inspector-for="credit-effective-yields"]').dataset.pinnedIndex) < end, latest);
+      const pinned = await index();
+      await inspector.locator('[data-step="-1"]').click();
+      assert.equal(await index(), pinned - 1);
+      await inspector.locator('[data-step="1"]').click();
+      assert.equal(await index(), pinned);
+      assert.match(await inspector.innerText(), /%/);
+      assert.match(await page.locator('[data-card-id="sector_correlation"]').innerText(), /前日读数·待补验/);
+      assert.match(await page.locator('[data-card-id="sector_correlation"]').innerText(), /XLRE/);
+      assert.match(await page.locator('[data-card-id="vix_inversion"]').innerText(), /Yahoo 次源同日补齐/);
+      await panel.locator('..').screenshot({
+        path: path.join(process.env.MFCN_SCREENSHOT_DIR || tmpDir, `effective-yields-${width}.png`),
+      });
+      await inspector.locator('[data-step="latest"]').click();
+      assert.equal(await index(), latest);
+    }
 
     // 1. 桌面端 1440x900 完整验收
     const { context, page, pageErrors, consoleErrors } = await openDashboard(browser, server.url, {
@@ -53,6 +77,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.equal(themeCheck.fsiTopBorder, 'rgb(245, 158, 11)', `FSI 顶部状态条色异常: ${themeCheck.fsiTopBorder}`);
 
     await assertNoHorizontalOverflow(page, '桌面端 1440x900');
+    await verifyEffectiveYields(page, 1440);
 
     // 全页 DOM 零重复 [id] 校验
     const dupIdsDesktop = await page.evaluate(() => {
@@ -143,7 +168,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       assert.ok(part.text.length > 0 && part.h > 0, `桌面端 #ai-summary 缺少或隐藏段 ${part.key}: ${JSON.stringify(part)}`);
     }
 
-    // 全部 109 张卡片可见、含常驻 2 行白话及专业英文术语副标
+    // 全部 112 张卡片可见、含常驻 2 行白话及专业英文术语副标
     const cardAudit = await page.evaluate(() => {
       const cards = Array.from(document.querySelectorAll('.metric-card'));
       const broken = [];
@@ -175,13 +200,13 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
         .filter((el) => el.textContent.trim() && el.getBoundingClientRect().height > 0).length;
       return { count: cards.length, broken, modEnCount, zoneEnCount, stageEnCount };
     });
-    assert.equal(cardAudit.count, 109, `卡片数量不符: ${cardAudit.count}`);
+    assert.equal(cardAudit.count, 112, `卡片数量不符: ${cardAudit.count}`);
     assert.deepEqual(cardAudit.broken, [], `存在卡片白话或英文副标异常: ${JSON.stringify(cardAudit.broken)}`);
     assert.ok(cardAudit.modEnCount >= 21, `模块英文副标数量不足: ${cardAudit.modEnCount}`);
     assert.equal(cardAudit.zoneEnCount, 7, `章节英文副标数量不足: ${cardAudit.zoneEnCount}`);
     assert.equal(cardAudit.stageEnCount, 5, `五阶段传导链英文副标数量不足: ${cardAudit.stageEnCount}`);
 
-    // 全站 38 张非空图表初始即显示最新观测读数条（无 NaN/undefined）且含垂直定位标线
+    // 全站 39 张非空图表初始即显示最新观测读数条（无 NaN/undefined）且含垂直定位标线
     const inspectorInitAudit = await page.evaluate(() => {
       const inspectors = Array.from(document.querySelectorAll('.chart-inspector'));
       const bad = [];
@@ -205,7 +230,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       }
       return { count: inspectors.length, bad };
     });
-    assert.equal(inspectorInitAudit.count, 38, `图表读数条数量不符: ${inspectorInitAudit.count}`);
+    assert.equal(inspectorInitAudit.count, 39, `图表读数条数量不符: ${inspectorInitAudit.count}`);
     assert.deepEqual(inspectorInitAudit.bad, [], `图表初始读数条或定位线异常: ${JSON.stringify(inspectorInitAudit.bad)}`);
 
     // FSI 历史图：验证 ◀ / ▶ / 最新 按钮、键盘方向键与原有警戒带/参考线 100% 完好保留
@@ -528,7 +553,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     });
     await page.setViewportSize({ width: 1440, height: heroEndY });
     await page.waitForTimeout(300);
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'preview-v2-desktop-hero.png'), fullPage: false });
+    await page.screenshot({ path: path.join(tmpDir, 'preview-v2-desktop-hero.png'), fullPage: false });
 
     // 截图 2：桌面端美元融资压力三腿共振点击 ◀ 步进后的同步锁定状态与垂直标线
     const fundingHeight = await page.evaluate(() => {
@@ -545,7 +570,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     });
     await page.waitForTimeout(350);
     await page.locator('#funding-pressure').screenshot({
-      path: path.join(SCREENSHOT_DIR, 'preview-v2-desktop-funding-pinned.png'),
+      path: path.join(tmpDir, 'preview-v2-desktop-funding-pinned.png'),
     });
 
     assert.deepEqual(pageErrors, [], `桌面端交互后存在 pageerror: ${pageErrors.join('; ')}`);
@@ -553,6 +578,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
 
     // 2. 移动端 390x844 验收、双 Bug 强回归门禁与 v3 截图
     const mobile = await openDashboard(browser, server.url, { width: 390, height: 844 });
+    await verifyEffectiveYields(mobile.page, 390);
     assert.deepEqual(mobile.pageErrors, [], `移动端存在 pageerror: ${mobile.pageErrors.join('; ')}`);
     assert.deepEqual(mobile.consoleErrors, [], `移动端存在 console.error: ${mobile.consoleErrors.join('; ')}`);
     await assertNoHorizontalOverflow(mobile.page, '移动端 390x844');
@@ -662,7 +688,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       }
     });
     await mobile.page.waitForTimeout(200);
-    await mobile.page.screenshot({ path: path.join(SCREENSHOT_DIR, 'preview-v3-mobile-fsi.png'), fullPage: false });
+    await mobile.page.screenshot({ path: path.join(tmpDir, 'preview-v3-mobile-fsi.png'), fullPage: false });
 
     // 门禁 2（Bug 2 回归）：在 lpi-history 上模拟水平/斜向拖拽，断言 xaxis.range 不变形且无 .zoomlayer .zoombox
     await mobile.page.evaluate(() => {
@@ -722,7 +748,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     // 移开鼠标指针避免 hover 提示框遮挡曲线，再截取 v3 手机端拖拽测试后的 LPI 视图（390x844）
     await mobile.page.mouse.move(8, 8);
     await mobile.page.waitForTimeout(120);
-    await mobile.page.screenshot({ path: path.join(SCREENSHOT_DIR, 'preview-v3-mobile-lpi.png'), fullPage: false });
+    await mobile.page.screenshot({ path: path.join(tmpDir, 'preview-v3-mobile-lpi.png'), fullPage: false });
 
     // 验证移动端轻点锁定（click-to-pin）与「最新」复位仍然灵敏可用
     await mobile.page.mouse.click(lpiBox.x + lpiBox.width * 0.45, lpiBox.y + lpiBox.height * 0.48);
@@ -950,9 +976,11 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     await mobile.page.waitForTimeout(250);
 
     assert.deepEqual(mobile.pageErrors, [], `移动端交互后存在 pageerror: ${mobile.pageErrors.join('; ')}`);
+    assert.deepEqual(mobile.consoleErrors, []);
+    assert.deepEqual(consoleErrors, []);
     await mobile.context.close();
 
-    console.log('PASS test_dashboard_browser.mjs (21 modules, 109 bilingual cards, 38 chart inspectors, AI summary + dual-axis DIX verified across 360/390/768/1440 viewports)');
+    console.log('PASS test_dashboard_browser.mjs (21 modules, 112 bilingual cards, 39 chart inspectors, AI summary + dual-axis DIX verified across 360/390/768/1440 viewports)');
   } finally {
     await browser.close();
     await server.close();

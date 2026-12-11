@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import date
 
-from mfc.freshness import merge_priority_series
+from mfc.freshness import market_close_benchmark, merge_priority_series
 from mfc.models import TimeSeries
 from mfc.sources.cboe import VixTermPoint
 from mfc.sources.crypto import FundingObservation
@@ -9,7 +9,7 @@ from mfc.sources.fed_official import FomcCalendar
 from mfc.sources.squeezemetrics import DixObservation
 from mfc.sources.ssga import SpyConcentrationHistory
 from mfc.sources.treasury import Auction, merge_auctions
-from mfc.sources.yahoo import OptionChain, PriceBar
+from mfc.sources.yahoo import OptionChain, PriceBar, weekly_bars
 
 from .amplifiers import DealerGex, GexSnapshot, MarketTape, RecoverySignals, dealer_gex, market_tape, recovery_signals
 from .calendar import LiquidityCalendar, liquidity_calendar
@@ -71,6 +71,8 @@ class DashboardMetrics:
     calendar: LiquidityCalendar
     recent_changes: RecentChanges
     dark_pool: DarkPoolMetrics
+    market_close_date: date | None = None
+    market_close_symbol: str | None = None
 
 
 def merge_market_series(inputs: MetricsInputs) -> dict[str, TimeSeries]:
@@ -90,7 +92,9 @@ def evaluate_dashboard(inputs: MetricsInputs, *, as_of: date, risk_free_rate: fl
     """计算看板各模块。快照加载及保存由调用方显式执行。"""
     series = merge_market_series(inputs)
     fsi = compute_fsi(series, as_of=as_of)
-    lpi = compute_lpi(series, inputs.auctions, inputs.market.get("^VIX", ()), as_of=as_of,
+    close, symbol = market_close_benchmark(inputs.market, as_of)
+    weekly_vix = weekly_bars(tuple(bar for bar in inputs.market.get("^VIX", ()) if bar.observation_date <= as_of))
+    lpi = compute_lpi(series, inputs.auctions, weekly_vix, as_of=as_of,
                       h41=inputs.h41,
                       nyfed_on_rrp=inputs.nyfed.get("NYFED_ON_RRP"),
                       auction_coverage_start=inputs.auction_coverage_start, auction_coverage_end=inputs.auction_coverage_end)
@@ -116,13 +120,14 @@ def evaluate_dashboard(inputs: MetricsInputs, *, as_of: date, risk_free_rate: fl
     fresh_gex = [reading for reading in gex.values() if reading.metric.available]
     amplifier = min(fresh_gex, key=lambda reading: reading.metric.value, default=None)
     recovery = recovery_signals(inputs.vix_curve, inputs.funding_rates, inputs.cftc.get("NDX.leveraged_funds.net"),
-                                inputs.market, as_of=as_of, gex=amplifier)
+                                inputs.market, as_of=as_of, gex=amplifier, market_close_date=close)
     chain = compute_fragility_chain(as_of=as_of, lpi=lpi, fsi=fsi, funding=funding, funding_locus=locus,
                                     backstops=backstops, credit=credit, rates=rates,
-                                    recovery=recovery, tape=tape, basis=basis)
+                                    recovery=recovery, tape=tape, basis=basis, market_close_date=close)
     calendar = liquidity_calendar(settlements, inputs.fomc, as_of=as_of)
     recent = what_changed(series, as_of=as_of, current_chain=snapshot_from_chain(chain),
                           snapshots=inputs.dash_history)
     dark_pool = compute_dark_pool(inputs.dix_history, as_of=as_of, cached=inputs.dix_cached)
     return DashboardMetrics(as_of, fsi, lpi, tail, funding, locus, backstops, balance, credit, rates, positions,
-                            basis, concentration, breadth, tape, gex, recovery, chain, calendar, recent, dark_pool)
+                            basis, concentration, breadth, tape, gex, recovery, chain, calendar, recent, dark_pool,
+                            close, symbol)

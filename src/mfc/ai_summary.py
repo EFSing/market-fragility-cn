@@ -10,7 +10,7 @@ from math import isfinite
 
 import requests
 
-from .metrics.conditions import FUNDING_RATES
+from .metrics.conditions import EFFECTIVE_YIELDS, FUNDING_RATES
 from .metrics.lpi import LpiBand, lpi_band
 from .models import utc_now
 from .sources.fred_catalog import CATALOG
@@ -35,13 +35,15 @@ REGIME_LABELS = ("平静", "中性", "转谨慎", "压力")
 REPORT_LIST_FIELDS = ("sections", "downgrade_conditions", "upgrade_conditions")
 PREVIOUS_FIELDS = ("generated_at_beijing", "as_of", "regime_label", "regime_tilt", "headline",
                    "downgrade_conditions", "upgrade_conditions")
+SNAPSHOT_FIELDS = ("snapshot_counts", "snapshot_at_beijing")
 PUBLIC_FIELDS = ("schema_version", "status", "status_zh", "trigger", "trigger_zh", "model", "as_of",
                  "generated_at_beijing", "generated_at_utc", "off_peak", "stale_report",
-                 *REPORT_FIELDS, "disclaimer_zh")
+                 *REPORT_FIELDS, "disclaimer_zh", *SNAPSHOT_FIELDS)
 SEVERITY = {"normal": 0, "quiet": 0, "watch": 1, "partial": 1, "elevated": 2,
             "stress": 3, "confirmed": 3, "unavailable": -1, "context": -1}
 CARD_FIELDS = ("id", "name_zh", "display_value", "state_zh", "percentile", "zscore", "observation_date")
 CREDIT_RATE_TRACES = {
+    "credit-effective-yields": EFFECTIVE_YIELDS,
     "credit-oas": {
         "BAMLC0A0CM": "投资级", "BAMLH0A0HYM2": "高收益", "BAMLC0A4CBBB": "BBB 级",
         "BAMLH0A2HYB": "B 级", "BAMLH0A3HYC": "CCC 级及以下",
@@ -222,7 +224,8 @@ def _credit_and_rates(charts, by_id):
     for chart, names in CREDIT_RATE_TRACES.items():
         for id, name in names.items():
             if id in by_id:
-                result[id] = {**_reading(by_id[id], "percentile", "observation_date", "unit"),
+                result[id] = {**_reading(by_id[id], "percentile", "observation_date", "unit",
+                                         "lagging_market_close", "lag_calendar_days"),
                               "recent_5d": _recent_points(_chart_points(charts, chart, name), 5)}
     return result
 
@@ -305,6 +308,7 @@ def build_summary_snapshot(view_model: dict) -> dict:
     }
     return {
         "as_of": as_of,
+        "market_close_date": view_model.get("market_close_date"),
         "fragility_chain": {**_reading(first("fragility-chain")), "state_known": chain.get("state_known"),
                             "stages": stages},
         "fsi": _reading(first("fsi"), "percentile"),
@@ -362,7 +366,7 @@ def is_off_peak_beijing(dt_bj: datetime) -> bool:
 
 def _schedule_slot(dt_bj: datetime) -> tuple[str, str | None]:
     weekday, clock, day = dt_bj.weekday(), dt_bj.time(), dt_bj.date()
-    if 1 <= weekday <= 5 and time(7) <= clock < time(8, 55):
+    if 1 <= weekday <= 5 and time(8, 5) <= clock < time(8, 30):
         return "morning_window", f"{day}:morning"
     if weekday < 5 and time(22) <= clock <= time(23, 55):
         return "evening_window", f"{day}:evening"
@@ -507,14 +511,55 @@ def to_public_ai_summary(record: dict) -> dict:
     return {key: record.get(key) for key in PUBLIC_FIELDS}
 
 
+def summary_counts(view_model) -> dict:
+    data = {module["id"]: module.get("data", {}) for module in view_model.get("modules", ())}
+    recovery = data.get("recovery", {})
+    stages = data.get("fragility-chain", {}).get("stages")
+    return {"recovery_confirmed": recovery.get("confirmed"), "recovery_evaluable": recovery.get("evaluable"),
+            "confirmed_stages": sum(s.get("status") == "confirmed" for s in stages) if stages is not None else None}
+
+
+def snapshot_notice(report, view_model) -> str:
+    if not report or report.get("status") not in {"ready", "cached"}:
+        return ""
+    current = summary_counts(view_model)
+    saved = report.get("snapshot_counts") or {}
+    changes = []
+    if report.get("as_of") != view_model.get("as_of"):
+        changes.append(f"看板数据基准日已更新为 {view_model.get('as_of')}")
+    legacy = not saved and report.get("status") == "cached"
+    recovery_changed = any(saved[k] != current[k] for k in ("recovery_confirmed", "recovery_evaluable") if k in saved)
+    chain_changed = "confirmed_stages" in saved and saved["confirmed_stages"] != current["confirmed_stages"]
+    if (legacy or recovery_changed) and current["recovery_evaluable"] is not None:
+        changes.append(f"最新看板恢复信号为 {current['recovery_confirmed']}/{current['recovery_evaluable']} 项")
+    if (legacy or chain_changed) and current["confirmed_stages"] is not None:
+        changes.append(f"传导链当前确认 {current['confirmed_stages']}/5 个阶段")
+    if not changes:
+        return ""
+    stamp = report.get("snapshot_at_beijing") or report.get("generated_at_beijing") or report.get("as_of", "")
+    return f"研报基于 {stamp[:16].replace('T', ' ')}（北京时间）快照。{'，'.join(changes)}。"
+
+
 def _empty_report() -> dict:
     return {key: [] if key in REPORT_LIST_FIELDS else None for key in REPORT_FIELDS}
 
 
 def valid_public_ai_summary(public: dict) -> bool:
-    if (set(public) != set(PUBLIC_FIELDS) or type(public["schema_version"]) is not int
-            or public["schema_version"] != SCHEMA_VERSION):
+    required = set(PUBLIC_FIELDS).difference(SNAPSHOT_FIELDS)
+    if (not required <= public.keys() <= set(PUBLIC_FIELDS)
+            or type(public["schema_version"]) is not int or public["schema_version"] != SCHEMA_VERSION):
         return False
+    if (counts := public.get("snapshot_counts")) is not None and (
+        not isinstance(counts, dict) or set(counts) - {"recovery_confirmed", "recovery_evaluable", "confirmed_stages"}
+        or any(v is not None and (type(v) is not int or not 0 <= v <= 5) for v in counts.values())
+    ):
+        return False
+    if (stamp := public.get("snapshot_at_beijing")) is not None:
+        try:
+            if datetime.fromisoformat(stamp).utcoffset() != timedelta(hours=8):
+                return False
+        except (TypeError, ValueError):
+            return False
     status = public["status"]
     if (not all(isinstance(public[key], str) for key in ("status_zh", "trigger", "trigger_zh", "model", "as_of",
                                                        "disclaimer_zh"))
@@ -601,7 +646,8 @@ def build_ai_summary(view_model: dict, store: StateStore, *, fixture: bool = Fal
     local = _beijing(now or utc_now())
     as_of = view_model["as_of"]
     if fixture:
-        return _fixture_summary(as_of, local)
+        return {**_fixture_summary(as_of, local), "snapshot_counts": {"recovery_confirmed": 2, "recovery_evaluable": 5},
+                "snapshot_at_beijing": local.isoformat(timespec="seconds")}
     settings = SummarySettings.from_env(enabled)
     stored = store.read("ai-summary")
     prev = stored if _valid_cache(stored, settings.api_key) else None
@@ -623,6 +669,8 @@ def build_ai_summary(view_model: dict, store: StateStore, *, fixture: bool = Fal
         else:
             generated = _beijing(now or utc_now())
             record = {**_metadata(as_of, model, generated, trigger, ready=True), **report,
+                      "snapshot_counts": summary_counts(view_model),
+                      "snapshot_at_beijing": view_model.get("built_at", {}).get("beijing") or local.isoformat(timespec="seconds"),
                       "off_peak": is_off_peak_beijing(local), "snapshot_hash": digest, "slot_key": decision.slot_key,
                       "chain_severity": chain_severity, "fsi_severity": fsi_severity}
             if save_state:

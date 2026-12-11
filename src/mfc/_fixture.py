@@ -7,7 +7,7 @@ import pandas as pd
 
 from .metrics.engine import MetricsInputs
 from .models import SeriesPoint, TimeSeries
-from .sources.cboe import VixTermPoint
+from .sources.cboe import VixTermPoint, YAHOO_TERM_SOURCE
 from .sources.cftc import DISAGGREGATED_MARKETS, TFF_MARKETS
 from .sources.crypto import FundingObservation
 from .sources.fed_official import BUNDLED_FOMC
@@ -35,6 +35,7 @@ def build_fixture_inputs(as_of: date) -> MetricsInputs:
         "DGS2": (3.91, .24), "DGS5": (4.03, .22), "DGS10": (4.20, .26), "DGS30": (4.67, .30),
         "DTB3": (3.89, .11), "DCPF3M": (4.11, .12), "DFII10": (1.89, .19), "T10YIE": (2.21, .14),
         "T10Y2Y": (29, 20), "T10Y3M": (31, 18), "THREEFYTP10": (53, 24), "DTWEXBGS": (111, 4),
+        "BAMLC0A0CMEY": (5.1, .3), "BAMLH0A0HYM2EY": (7.4, .5), "BAMLH0A3HYCEY": (12.5, 1.1),
         "NFCI": (-.38, .31), "ANFCI": (-.28, .34), "STLFSI4": (-.21, .4),
         "VIXCLS": (20, 5), "VXVCLS": (22, 4), "WALCL": (6700, 180), "WRESBAL": (2920, 115),
         "WTREGEN": (855, 110), "RRPONTSYD": (130, 90), "RPONTSYD": (1.8, 1.6),
@@ -94,16 +95,20 @@ def build_fixture_inputs(as_of: date) -> MetricsInputs:
 
     market = {}
     common_moves = rng.normal(.00053, .009, len(business))
-    for i, id in enumerate(DAILY_TICKERS):
+    for i, id in enumerate(symbol for symbol in DAILY_TICKERS if not symbol.startswith("^")):
         moves = common_moves * (.35 + .1 * (i % 6)) + rng.normal(.00023, .006, len(business))
         values = (78 + i * 7) * np.exp(np.cumsum(moves))
         market[id] = tuple(PriceBar(day, stamp, value * .998, value * 1.015, value * .986, value, value,
                                     int(5_000_000 + 350_000 * (j % 8)))
                            for j, (day, value) in enumerate(zip(business, values)))
-    for id, values in (("^GSPC", 3100 * np.exp(np.cumsum(rng.normal(.0016, .025, len(fridays))))),
-                       ("^VIX", 18 + 3 * np.sin(np.arange(len(fridays)) / 8) + rng.uniform(0, 9, len(fridays)))):
+    for id, dates, values in (
+        ("^GSPC", fridays, 3100 * np.exp(np.cumsum(rng.normal(.0016, .025, len(fridays))))),
+        ("^VIX", business, 22 + 2 * np.sin(np.arange(len(business)) / 5)),
+        ("^VIX3M", business, 21 + 2 * np.sin(np.arange(len(business)) / 11)),
+    ):
         market[id] = tuple(PriceBar(day, stamp, v, v * 1.02, v * .97, v, v, None)
-                           for day, v in zip(fridays, values))
+                           for day, v in zip(dates, values))
+    market["XLRE"] = market["XLRE"][:-1]
 
     auctions = tuple(Auction(f"演练{i:06}", "Note" if i % 7 else "Bill", "5-Year" if i % 7 else "13-Week",
                              day, day + timedelta(days=i % 3), day - timedelta(days=6),
@@ -113,8 +118,10 @@ def build_fixture_inputs(as_of: date) -> MetricsInputs:
                              as_of + timedelta(days=4 + i * 4), as_of - timedelta(days=1),
                              int((38 + i) * 1e9), None, as_of - timedelta(days=1), stamp, "演练")
                      for i in range(4))
-    curve = tuple(VixTermPoint(day, stamp, 22 + 2 * sin(i / 5), 21 + 2 * sin(i / 11),
-                               23 + 3 * sin(i / 5), "Cboe 演练") for i, day in enumerate(business[-100:]))
+    curve = tuple(VixTermPoint(spot.observation_date, stamp, spot.close, months.close,
+                               None if i == 99 else 23 + 3 * sin(i / 5),
+                               YAHOO_TERM_SOURCE if i == 99 else "Cboe 演练")
+                  for i, (spot, months) in enumerate(zip(market["^VIX"][-100:], market["^VIX3M"][-100:])))
     funding_rates = {asset: tuple(FundingObservation(asset, "演练", asset + "USDT",
                                                      stamp - timedelta(hours=8 * (72 - i)), stamp,
                                                      .03 * sin(i / 6 + phase)) for i in range(73))

@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from math import isfinite
 
 from mfc.metrics._inputs import bars_by_day, dated, dollars, priority, spread
-from mfc.metrics.conditions import FUNDING_RATES, FUNDING_VOLUMES, OAS_IDS
+from mfc.metrics.conditions import EFFECTIVE_YIELDS, FUNDING_RATES, FUNDING_VOLUMES, OAS_IDS
 from mfc.metrics.crowding import price_ratio
 from mfc.metrics.engine import merge_market_series
 from mfc.metrics.stats import moving_average, realized_vol_bp
@@ -273,6 +273,8 @@ def build_charts(metrics, inputs) -> dict[str, Chart]:
               color=PALETTE[i]) for i, (left, right, factor, name) in enumerate(spreads)], "基点", range_=limit(365))
     add("financial-conditions", "联储金融条件与压力指数（NFCI / ANFCI / STLFSI4）", raw(("NFCI", "ANFCI", "STLFSI4"),
         ("芝加哥金融条件", "芝加哥调整后条件", "圣路易斯金融压力")), "指数点", range_=limit(730))
+    add("credit-effective-yields", "各评级企业债有效收益率（Corporate Effective Yields）",
+        raw(EFFECTIVE_YIELDS, EFFECTIVE_YIELDS.values()), "%", range_=limit(365))
     add("rate-curve", "美债不同期限恒定收益率（UST Curve）", raw(("DGS2", "DGS5", "DGS10", "DGS30"),
         ("两年期", "五年期", "十年期", "三十年期")), "%", range_=limit(365))
     add("rate-spreads", "期限利差与十年期限溢价（Term Spreads & ACM TP10）", raw(("T10Y2Y", "T10Y3M", "THREEFYTP10"),

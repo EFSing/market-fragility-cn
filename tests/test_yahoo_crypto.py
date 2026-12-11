@@ -29,12 +29,13 @@ def test_yahoo_price_baskets_and_real_weekly_session_dates(monkeypatch, registry
             return frame
 
     monkeypatch.setattr("mfc.sources.yahoo.yf.Ticker", Ticker)
+    monkeypatch.setattr("mfc.sources.yahoo.utc_now", lambda: stamp)
     basket = YahooSource(registry).fetch_baskets(as_of=stamp.date())
     assert tuple(basket) == (*WEEKLY_TICKERS, *DAILY_TICKERS)
     assert len(AI_TICKERS) == 19 and len(SECTOR_ETFS) == 11
-    assert len(calls) == 40
+    assert len(calls) == 41
     assert {"RSP", "IWM", "GLD", "USO"} <= set(basket)
-    assert all(kwargs["period"] == ("max" if ticker in WEEKLY_TICKERS else "4y")
+    assert all(kwargs["period"] == ("max" if ticker in (*WEEKLY_TICKERS, "^VIX") else "4y")
                for ticker, kwargs in calls)
     assert all(kwargs["interval"] == "1d" for _, kwargs in calls)
     assert basket["MU"].status == SourceStatus.UNAVAILABLE
@@ -43,6 +44,22 @@ def test_yahoo_price_baskets_and_real_weekly_session_dates(monkeypatch, registry
     weekly = basket["^GSPC"].data
     assert [bar.observation_date for bar in weekly] == [date(2026, 11, 27), date(2026, 12, 2)]
     assert (weekly[-1].open, weekly[-1].low, weekly[-1].high, weekly[-1].close, weekly[-1].volume) == (11, 8, 15, 14, 500)
+
+
+def test_benchmark_excludes_in_progress_bar_and_accepts_an_early_close(monkeypatch, registry):
+    day = date(2026, 11, 27)
+    prior = date(2026, 11, 25)
+    frame = pd.DataFrame({key: [600, 602] for key in ("Open", "Low", "High", "Close")},
+                         index=pd.DatetimeIndex([prior, day], tz="America/New_York"))
+    end = pd.Timestamp("2026-11-27T13:00:00-05:00")
+    instrument = SimpleNamespace(history=lambda **kw: frame, history_metadata={
+        "currentTradingPeriod": {"regular": {"end": end}},
+    })
+    monkeypatch.setattr("mfc.sources.yahoo.yf.Ticker", lambda ticker: instrument)
+    for minutes, expected in ((-1, prior), (1, day)):
+        stamp = (end + pd.Timedelta(minutes=minutes)).to_pydatetime()
+        monkeypatch.setattr("mfc.sources.yahoo.utc_now", lambda: stamp)
+        assert YahooSource(registry).fetch_history("SPY", as_of=day).health.observation_date == expected
 
 
 def test_yahoo_normalizes_option_chain_and_preserves_trade_time(monkeypatch, registry, stamp):

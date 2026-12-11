@@ -9,7 +9,8 @@ import requests
 
 from mfc.ai_summary import (BEIJING, PUBLIC_FIELDS, SECTION_IDS, SummarySettings, build_ai_summary,
                             build_summary_snapshot, contains_private_text, decide_refresh, is_off_peak_beijing,
-                            parse_summary_content, summary_snapshot_hash, to_public_ai_summary, valid_public_ai_summary)
+                            parse_summary_content, snapshot_notice, summary_counts, summary_snapshot_hash,
+                            to_public_ai_summary, valid_public_ai_summary)
 from mfc._fixture import build_fixture_inputs
 from mfc.metrics.engine import evaluate_dashboard
 from mfc.state_store import StateStore
@@ -72,7 +73,7 @@ def test_weekends_are_off_peak_all_day(day, clock):
 
 @pytest.mark.parametrize("day", range(7, 14))
 @pytest.mark.parametrize("start,inside,end,trigger,first_day,last_day", [
-    ("06:59:59", "07:00", "08:55", "morning_window", 8, 12),
+    ("08:04:59", "08:05", "08:30", "morning_window", 8, 12),
     ("21:59:59", "22:00", "23:55:01", "evening_window", 7, 11),
 ])
 def test_each_scheduled_slot_runs_only_once(day, start, inside, end, trigger, first_day, last_day):
@@ -87,7 +88,7 @@ def test_each_scheduled_slot_runs_only_once(day, start, inside, end, trigger, fi
         assert verdict.slot_key == f"2026-12-{day:02d}:{trigger.removesuffix('_window')}"
         consumed = previous(bj(day, inside), slot=verdict.slot_key)
         assert decision(bj(day, inside) + timedelta(minutes=3), prev=consumed).trigger == "outside_schedule"
-        final = "08:54:59" if trigger == "morning_window" else "23:55"
+        final = "08:29:59" if trigger == "morning_window" else "23:55"
         assert decision(bj(day, final), prev=prior).trigger == trigger
 
 
@@ -234,8 +235,9 @@ def test_normal_credit_and_rates_still_include_dates_and_valid_recent_points(das
                 card.update(state="normal", state_zh="正常", observation_date="2026-12-02")
     snapshot = build_summary_snapshot(model)
     always = snapshot["credit_and_rates_always"]
-    assert len(always) == 15
-    for id in ("BAMLC0A0CM", "BAMLH0A0HYM2", "DGS10", "DFII10", "HY_IG", "THREEFYTP10"):
+    assert len(always) == 18
+    for id in ("BAMLC0A0CM", "BAMLH0A0HYM2", "DGS10", "DFII10", "HY_IG", "THREEFYTP10",
+               "BAMLC0A0CMEY", "BAMLH0A0HYM2EY", "BAMLH0A3HYCEY"):
         assert always[id]["state_zh"] == "正常" and always[id]["observation_date"] == "2026-12-02"
         assert {"display_value", "value", "percentile", "unit"} <= always[id].keys()
         assert len(always[id]["recent_5d"]) == 5
@@ -256,6 +258,7 @@ def test_equity_snapshot_aligns_dix_by_date_and_flags_crowding_and_inversion(das
     modules["dealer-gex"]["data"]["cached"]["SPY"] = True
     modules["dealer-gex"]["cards"][0]["source_status"] = "cached"
     vix = model["charts"]["vix-curve"]["data"][0]
+    vix["x"] = ["九天（VIX9D）", "三十天（VIX）", "三个月（VIX3M）"]
     vix["y"] = [26, 24, 20]
     dix_trace, _, spx_trace = model["charts"]["dark-pool-dix-chart"]["data"]
     spx_trace["x"].pop()
@@ -320,6 +323,31 @@ def test_request_model_compatibility_and_only_public_content(model, model_name, 
     assert store.read("ai-summary") == record and len(record["snapshot_hash"]) == 64
     for serialized in (json.dumps(public), store.path("ai-summary").read_text(encoding="utf-8")):
         assert all(private not in serialized for private in (KEY, "reasoning_content", "private analysis"))
+
+
+def test_cached_report_keeps_original_snapshot_and_compares_only_displayed_counts(dashboard, tmp_path, monkeypatch):
+    model = deepcopy(dashboard)
+    store = StateStore(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
+    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: response())
+    ready = build_ai_summary(model, store, force=True, now=bj(7, "08:10"))
+    assert ready["snapshot_at_beijing"] == model["built_at"]["beijing"]
+    assert ready["snapshot_counts"] == summary_counts(model)
+    assert snapshot_notice(ready, model) == ""
+    recovery = next(m["data"] for m in model["modules"] if m["id"] == "recovery")
+    recovery.update(confirmed=1, evaluable=3)
+    stages = next(m["data"]["stages"] for m in model["modules"] if m["id"] == "fragility-chain")
+    for stage in stages:
+        stage["status"] = "confirmed"
+    model["as_of"] = "2026-12-08"
+    cache = build_ai_summary(model, store, enabled=False, now=bj(8, "08:05"))
+    assert cache["status"] == "cached" and cache["snapshot_counts"] == ready["snapshot_counts"]
+    notice = snapshot_notice(to_public_ai_summary(cache), model)
+    assert all(text in notice for text in ("1/3 项", "5/5 个阶段", "2026-12-08", "北京时间"))
+    legacy = to_public_ai_summary(cache)
+    del legacy["snapshot_counts"], legacy["snapshot_at_beijing"]
+    assert valid_public_ai_summary(legacy) and "1/3 项" in snapshot_notice(legacy, model)
+    assert not valid_public_ai_summary({**legacy, "snapshot_counts": {"secret": "untrusted"}})
 
 
 def test_parser_extracts_fenced_object_and_rejects_wrong_schema():
@@ -443,7 +471,7 @@ def test_request_tracks_previous_report_without_changing_market_hash(model, tmp_
     assert summary_snapshot_hash(build_summary_snapshot(model)) == first["snapshot_hash"]
 
     model["as_of"] = "2026-12-08"
-    second = build_ai_summary(model, store, now=bj(8, "07:05"))
+    second = build_ai_summary(model, store, now=bj(8, "08:10"))
     message = json.loads(requests_seen[1])
     current = build_summary_snapshot(model)
     previous_report = message["previous_report"]

@@ -7,6 +7,7 @@
     "test:browser": "node tests/browser/test_dashboard_browser.mjs && node tests/browser/test_dashboard_degraded.mjs && node tests/browser/test_dashboard_fred_cache.mjs"
   },
   "devDependencies": {
-    "playwright": "^1.52.0"
+    "playwright": "^1.52.0",
+    "plotly.js-dist-min": "2.35.2"
   }
 }

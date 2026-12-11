@@ -1,7 +1,8 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from enum import StrEnum
 
+from mfc.freshness import market_lag_days
 from mfc.models import SeriesPoint, SourceStatus
 from mfc.state_store import StateStore
 
@@ -43,6 +44,8 @@ class ChainSignal:
     value: float | None
     observation_date: date | None
     reason: str
+    lagging_market_close: bool = False
+    lag_calendar_days: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +80,8 @@ def _signal(id, zh, en, result, metrics, reason):
     available = [row for row in metrics if row is not None and row.source_status in {SourceStatus.LIVE, SourceStatus.CACHED}
                  and row.observation_date is not None]
     date_ = min((row.observation_date for row in available), default=None)
+    if date_ is None and state == SignalState.UNAVAILABLE:
+        date_ = min((row.observation_date for row in metrics if row and row.observation_date), default=None)
     value = available[0].value if len(available) == 1 else None
     return ChainSignal(id, zh, en, state, value, date_,
                        f"{reason}，缺少有效读数" if state == SignalState.UNAVAILABLE else reason)
@@ -128,6 +133,7 @@ def compute_fragility_chain(
     *, as_of: date, lpi: LpiResult, fsi: FsiResult, funding: FundingPressure,
     funding_locus: FundingLocus, backstops: SectionResult, credit: SectionResult, rates: SectionResult,
     recovery: RecoverySignals, tape: MarketTape, basis: Indicator, gex: DealerGex | None = None,
+    market_close_date: date | None = None,
 ) -> ChainResult:
     lpi_m, reserves, ratio = lpi.headline, funding.reserves, funding.reserves_gdp
     zero = (
@@ -200,7 +206,15 @@ def compute_fragility_chain(
         _signal("spy_volume", "SPY 下跌放量", "SPY down on high volume",
                 spy.details.get("down_on_high_volume") if spy.available else None, (spy,), "SPY 下跌且量比 ≥1.5"),
     )
-    stages = (_stage(0, zero), _stage(1, one), _stage(2, two, hard), _stage(3, three), _stage(4, four))
+    def daily(signals):
+        rows = []
+        for item in signals:
+            days = market_lag_days(item.observation_date, market_close_date) if item.id != "discount" else None
+            rows.append(replace(item, lag_calendar_days=days, lagging_market_close=bool(days)))
+        return rows
+
+    stages = (_stage(0, zero), _stage(1, daily(one)), _stage(2, daily(two), daily(hard)),
+              _stage(3, daily(three)), _stage(4, daily(four)))
     confirmed = tuple(stage.status == StageStatus.CONFIRMED for stage in stages)
     state = _chain_level(confirmed)
     possible = tuple(yes or stage.on_count + len(stage.signals) - stage.evaluable_count >= 2

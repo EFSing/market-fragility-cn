@@ -9,8 +9,7 @@ import { chromium } from 'playwright';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, '..', '..');
-export const PYTHON_BIN = path.join(REPO_ROOT, '.venv', 'Scripts', 'python.exe');
-export const SCREENSHOT_DIR = 'C:\\Users\\soush\\.gemini\\antigravity-cli\\brain\\e54d6411-8f30-4a06-b329-1ca519b50299\\scratch';
+export const PYTHON_BIN = path.join(REPO_ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 
 export function withTempDir(prefix, fn) {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -67,6 +66,10 @@ export function startHtmlServer(htmlPath) {
 export async function openDashboard(browser, url, viewport) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await context.newPage();
+  await page.route('https://cdn.plot.ly/plotly-2.35.2.min.js', (route) => route.fulfill({
+    path: path.join(REPO_ROOT, 'node_modules', 'plotly.js-dist-min', 'plotly.min.js'),
+    contentType: 'application/javascript',
+  }));
   const pageErrors = [];
   const consoleErrors = [];
   page.on('pageerror', (err) => pageErrors.push(String(err)));

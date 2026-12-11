@@ -73,6 +73,19 @@ def test_credit_joint_percentile_zscore_and_units(series_factory, metrics_day):
     assert metrics["NFCI"].state == ELEVATED and metrics["ANFCI"].state == WATCH
 
 
+@pytest.mark.parametrize("id", ["BAMLC0A0CMEY", "BAMLH0A0HYM2EY", "BAMLH0A3HYCEY"])
+def test_effective_yield_matches_causal_oas_grading_in_percent(id, series_factory, metrics_day):
+    values = [5 + .15 * sin(i / 7) for i in range(820)] + [7]
+    later = metrics_day + timedelta(days=1)
+    history = series_factory(id, values + [100], end=later)
+    oas = series_factory("BAMLC0A0CM", [v * 100 for v in values])
+    cards = credit_conditions({id: history, oas.id: oas}, as_of=metrics_day).indicators
+    yield_card, spread = cards[id], cards[oas.id]
+    assert yield_card.value == 7 and yield_card.unit == "%" and yield_card.observation_date == metrics_day
+    assert yield_card.state == spread.state == STRESS
+    assert yield_card.percentile == spread.percentile and yield_card.zscore == pytest.approx(spread.zscore)
+
+
 def test_rates_ranks_zscores_and_both_realized_volumes(series_factory, metrics_day):
     values = [4 + .1 * sin(i / 4) for i in range(300)] + [4.6]
     readings = rates_conditions({id: series_factory(id, values) for id in ("DGS2", "DGS10", "DGS30")},

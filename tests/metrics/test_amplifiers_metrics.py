@@ -9,6 +9,7 @@ from mfc.metrics.amplifiers import (
     recovery_signals, sector_correlation, update_gex_history,
 )
 from mfc.metrics.stats import UNAVAILABLE
+from mfc.freshness import market_close_benchmark, market_lag_days
 from mfc.models import SourceStatus
 from mfc.sources.cboe import VixTermPoint
 from mfc.sources.crypto import FundingObservation
@@ -25,6 +26,19 @@ def test_market_tape_volume_excludes_current_and_no_missing_denominator_fill(bar
     assert tapes.ratios["RSP"].details["return_20_pct"] == pytest.approx(100 * ((66 / 95) / .6 - 1))
     assert tapes.commodities["GLD"].details["returns_pct"][20] == pytest.approx(100 * (110 / 90 - 1))
     assert tapes.ratios["IWM"].state == UNAVAILABLE
+
+
+def test_close_benchmark_respects_as_of_and_prefers_valid_spy(bars_factory, metrics_day):
+    prior, future = metrics_day - timedelta(days=3), metrics_day + timedelta(days=1)
+    market = {"SPY": bars_factory({prior: 500, metrics_day: float("nan"), future: 600}),
+              "^GSPC": bars_factory({metrics_day: 5200})}
+    assert market_close_benchmark(market, metrics_day) == (metrics_day, "^GSPC")
+    assert market_close_benchmark({"SPY": market["SPY"]}, metrics_day) == (prior, "SPY")
+    market["SPY"] = bars_factory({metrics_day: 550})
+    assert market_close_benchmark(market, metrics_day) == (metrics_day, "SPY")
+    assert market_close_benchmark({}, metrics_day) == (None, None)
+    assert market_lag_days(prior, metrics_day) == 3 and market_lag_days(metrics_day, metrics_day) == 0
+    assert market_lag_days(None, metrics_day) is None and market_lag_days(prior, None) is None
 
 
 def test_market_tape_tracks_return_rank_separately_from_ratio_rank(bars_factory, metrics_day):
@@ -92,6 +106,17 @@ def test_sector_correlations_use_all_eleven_and_common_dates(bars_factory, metri
     signal = sector_correlation(bars, as_of=metrics_day)
     assert signal.confirmed is True and signal.metric.value == pytest.approx(1)
     assert signal.metric.details["one_month"] < signal.metric.value
+    assert signal.metric.details["lagging_symbols"] == []
+    # One ETF has yet to close on the benchmark day. Retain the last complete window.
+    future = metrics_day + timedelta(days=1)
+    delayed = {id: rows if id == "XLRE" else (*rows, replace(rows[-1], observation_date=future))
+               for id, rows in bars.items()}
+    vote = sector_correlation(delayed, as_of=future, market_close_date=future)
+    assert vote.metric.details["lagging_symbols"] == ["XLRE"]
+    assert vote.metric.observation_date == metrics_day and vote.confirmed == signal.confirmed
+    # An interior hole would turn a two-session move into a daily return.
+    delayed["XLU"] = delayed["XLU"][:10] + delayed["XLU"][11:]
+    assert sector_correlation(delayed, as_of=future, market_close_date=future).confirmed is None
     del bars[SECTOR_ETFS[0]]
     assert sector_correlation(bars, as_of=metrics_day).confirmed is None
 

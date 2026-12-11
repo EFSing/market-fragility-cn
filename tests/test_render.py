@@ -28,7 +28,7 @@ def test_light_theme_styles_and_plotly_light_palette(fixture_build):
     assert "color-scheme:dark" not in html and "#0d1117" not in html
 
     charts = fixture_build.view_model["charts"]
-    assert len(charts) == 38
+    assert len(charts) == 39
     for cid, spec in charts.items():
         layout = spec["layout"]
         assert layout["plot_bgcolor"] == "#ffffff", cid
@@ -71,10 +71,10 @@ def test_all_modules_cards_charts_and_permanent_two_line_explainers(fixture_buil
     for mid in expected_modules:
         assert soup.find("section", id=mid) is not None, f"missing module {mid}"
 
-    # 109 张卡片全部渲染且每张均带有不可折叠常驻 2 行白话
+    # 112 张卡片全部渲染且每张均带有不可折叠常驻 2 行白话
     expected_cards = [c["id"] for m in model["modules"] for c in m["cards"]]
     rendered_cards = soup.select(".metric-card")
-    assert len(rendered_cards) == len(expected_cards) == 109
+    assert len(rendered_cards) == len(expected_cards) == 112
     for card_el in rendered_cards:
         explainer = card_el.select_one(".explainer")
         assert explainer is not None, card_el.get("data-card-id")
@@ -87,7 +87,7 @@ def test_all_modules_cards_charts_and_permanent_two_line_explainers(fixture_buil
         assert what_p.select_one(".exp-text").get_text(strip=True)
         assert curr_p.select_one(".exp-text").get_text(strip=True)
 
-    # 38 张图表容器完整对齐
+    # 39 张图表容器完整对齐
     chart_els = soup.select("[data-chart-id]")
     assert {el["data-chart-id"] for el in chart_els} == set(model["charts"].keys())
 
@@ -221,12 +221,12 @@ def test_bilingual_labels_and_chart_inspector_markup(fixture_build):
         mod_en = soup.select_one(f"section.module#{panel_id} .module-en")
         assert mod_en is not None and mod_en.get_text(strip=True) == mod["title_en"]
 
-    # 109 张卡片均含 name_en 与精致英文副标，底部 2 行白话保持纯中文流畅表达
+    # 112 张卡片均含 name_en 与精致英文副标，底部 2 行白话保持纯中文流畅表达
     for mod in model["modules"]:
         for card in mod["cards"]:
             assert card.get("name_en"), card["id"]
     card_els = soup.select(".metric-card")
-    assert len(card_els) == 109
+    assert len(card_els) == 112
     for card_el in card_els:
         en_el = card_el.select_one(".card-en")
         assert en_el is not None and en_el.get_text(strip=True), card_el.get("data-card-id")
@@ -241,9 +241,9 @@ def test_bilingual_labels_and_chart_inspector_markup(fixture_build):
     assert stage_ens == ["Backdrop", "Repo strain", "Reserve scarcity", "Transmission", "Amplification"]
     assert len(soup.select(".chain-steps .stage-signals .sig-en")) >= 15
 
-    # 全部 38 张非空图表均带预填充读数条、◀/▶/最新步进按钮及键盘聚焦支持
+    # 全部 39 张非空图表均带预填充读数条、◀/▶/最新步进按钮及键盘聚焦支持
     inspectors = soup.select(".chart-inspector")
-    assert len(inspectors) == 38
+    assert len(inspectors) == 39
     for panel in soup.select(".chart-panel"):
         assert panel.get("tabindex") == "0"
         insp = panel.select_one(".chart-inspector")
@@ -262,9 +262,9 @@ def test_mobile_chart_height_lock_and_no_drag_zoom(fixture_build):
     model = fixture_build.view_model
     soup = BeautifulSoup(html, "html.parser")
 
-    # 全部 38 张图表强制锁定 dragmode=False / fixedrange=True / autosize=False
+    # 全部 39 张图表强制锁定 dragmode=False / fixedrange=True / autosize=False
     charts = model["charts"]
-    assert len(charts) == 38
+    assert len(charts) == 39
     for cid, spec in charts.items():
         layout = spec["layout"]
         assert layout["dragmode"] is False, cid
@@ -521,7 +521,7 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
     assert unavail_ai.get("data-ai-status") == "unavailable"
     assert "tone-gray" in unavail_ai["class"]
     assert "等待低谷时段" in unavail_ai.get_text()
-    assert "低谷半价窗口" in unavail_ai.get_text()
+    assert "08:05–08:30" in unavail_ai.get_text()
     assert not re.search(r"\b(?:None|undefined|null)\b", unavail_ai.get_text(" ", strip=True))
 
 
@@ -567,3 +567,27 @@ def test_dark_pool_module_facts_tags_and_dual_axis_chart(fixture_build):
     all_ids = [el["id"] for el in soup.find_all(id=True)]
     assert "ai-summary" in all_ids and "dark-pool-dix" in all_ids
     assert len(all_ids) == len(set(all_ids)), [x for x in all_ids if all_ids.count(x) > 1]
+
+
+def test_close_gate_marks_daily_votes_and_stages_only(fixture_build):
+    model = fixture_build.view_model
+    modules = {m["id"]: m for m in model["modules"]}
+    assert model["market_close_date"] == modules["recovery"]["market_close_date"] == "2026-12-04"
+    cards = {c["id"]: c for m in model["modules"] for c in m["cards"]}
+    assert cards["sector_correlation"]["lag_calendar_days"] == 1 and cards["sector_correlation"]["lagging_market_close"]
+    assert cards["vix_inversion"]["lag_calendar_days"] == 0
+    for id in ("LPI", "BTC_funding", "ETH_funding", "ndx_cover", "WRESBAL", "liquidity_calendar"):
+        assert cards[id]["lag_calendar_days"] is None and not cards[id]["lagging_market_close"]
+    signals = {s["id"]: s for stage in modules["fragility-chain"]["data"]["stages"]
+               for s in stage["signals"] + stage["hard_triggers"]}
+    assert signals["sectors"]["lagging_market_close"] and signals["sectors"]["lag_calendar_days"] == 1
+    assert signals["effr_hard"]["lag_calendar_days"] == 0 and signals["discount"]["lag_calendar_days"] is None
+    soup = BeautifulSoup(fixture_build.output.read_text(encoding="utf-8"), "html.parser")
+    assert "前日读数·待补验" in soup.select_one(".stage-signals li:has(.micro-tag)").get_text()
+    assert "XLRE" in soup.select_one('[data-card-id="sector_correlation"]').get_text()
+    assert "Yahoo 次源同日补齐" in soup.select_one("#health-table").get_text()
+    for id in modules["credit"]["data"]["effective_yield_ids"]:
+        assert soup.select_one(f'#credit [data-card-id="{id}"] .explainer')
+    cache = dict(model["ai_summary"], status="cached", snapshot_counts={"confirmed_stages": 5})
+    mismatch = BeautifulSoup(render_dashboard_html({**model, "ai_summary": cache}), "html.parser")
+    assert "传导链当前确认" in mismatch.select_one("#ai-summary > .snapshot-notice").get_text()
