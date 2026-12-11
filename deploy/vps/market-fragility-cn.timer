@@ -3,6 +3,7 @@ Description=每小时刷新市场脆弱性看板
 
 [Timer]
 OnCalendar=hourly
+OnCalendar=Tue..Sat *-*-* 08:10:00 Asia/Shanghai
 RandomizedDelaySec=120
 Persistent=true
 

@@ -1119,6 +1119,10 @@ main { padding-bottom: 56px; }
   border-color: var(--accent-border);
   color: #115e59;
 }
+.ai-summary-panel .snapshot-notice {
+  margin: 0 0 12px;
+  line-height: 1.6;
+}
 
 /* 五阶段脆弱性传导链步骤卡 */
 .chain-steps {

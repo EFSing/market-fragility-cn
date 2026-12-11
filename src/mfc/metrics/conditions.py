@@ -16,6 +16,8 @@ from .stats import (
 
 OAS_IDS = ("BAMLH0A0HYM2", "BAMLC0A0CM", "BAMLC0A4CBBB", "BAMLH0A1HYBB",
            "BAMLH0A2HYB", "BAMLH0A3HYC", "BAMLEMCBPIOAS")
+EFFECTIVE_YIELDS = {"BAMLC0A0CMEY": "投资级（IG）", "BAMLH0A0HYM2EY": "高收益（HY）",
+                    "BAMLH0A3HYCEY": "CCC 及以下"}
 RATE_IDS = ("DGS2", "DGS5", "DGS10", "DGS30", "T10Y2Y", "T10Y3M", "DFII10", "T10YIE",
             "THREEFYTP10", "TASACBW027SBOG", "DTWEXBGS")
 FUNDING_RATES = ("SOFR", "BGCR", "TGCRRATE", "OBFR", "EFFR")
@@ -247,7 +249,7 @@ def _graded(id, points, as_of, *, mode, names=None, unit="", context=False, min_
 
 def credit_conditions(series: SeriesMap, *, as_of: date, min_obs: int = 250) -> SectionResult:
     items = {id: _graded(id, dated(series.get(id), as_of), as_of, mode="credit", min_obs=min_obs)
-             for id in OAS_IDS}
+             for id in (*OAS_IDS, *EFFECTIVE_YIELDS)}
     pairs = {
         "HY_IG": (OAS_IDS[0], OAS_IDS[1], 1, ("高收益债减投资级债利差", "HY minus IG OAS")),
         "CCC_BB": (OAS_IDS[5], OAS_IDS[3], 1, ("CCC 减 BB 利差", "CCC minus BB OAS")),

@@ -4,6 +4,8 @@ from json import dumps
 from math import isfinite
 from typing import Any, Mapping
 
+from mfc.ai_summary import snapshot_notice
+
 from .assets import CSS, JS, PLOTLY_CDN_URL
 
 _STATE_ZH = {
@@ -176,6 +178,13 @@ def _badge(label: str, color: str) -> str:
     return f'<span class="badge tone-{_tone(color)}">{_e(label)}</span>'
 
 
+def _lag_badge(row: Mapping) -> str:
+    if not row.get("lagging_market_close"):
+        return ""
+    return (f'<span class="micro-tag is-warn" title="观测日落后美股基准收盘日 '
+            f'{_e(row.get("lag_calendar_days"))} 个日历日">前日读数·待补验</span>')
+
+
 def _explainer_block(what: str, current: str, color: str) -> str:
     what_txt = what.strip() if isinstance(what, str) and what.strip() else "观察该指标相对历史区间的变化。"
     cur_txt = current.strip() if isinstance(current, str) and current.strip() else "当前暂缺进一步研判说明。"
@@ -193,6 +202,10 @@ def _card_facts(card: Mapping) -> list[str]:
     cid = card.get("id", "")
     details = card.get("details") or {}
     facts: list[str] = []
+    if details.get("source") and cid == "vix_inversion":
+        facts.append(f"期限结构来源：{details['source']}")
+    if details.get("lagging_symbols"):
+        facts.append("待补齐板块 ETF：" + "、".join(details["lagging_symbols"]))
 
     if cid == "funding_price":
         if _is_num(details.get("raw_bp")):
@@ -468,7 +481,7 @@ def _render_card(
     state_zh = "过期" if is_stale else str(card.get("state_zh") or _STATE_ZH.get(state, "背景"))
     display_val = display_override if display_override is not None else str(card.get("display_value") or "—")
 
-    tags_html = []
+    tags_html = [_lag_badge(card)]
     if card.get("mixed_cadence"):
         tags_html.append('<span class="micro-tag is-warn">混频日度补充</span>')
     for label, cls in extra_tags:
@@ -656,7 +669,7 @@ def _render_fragility_chain(module: Mapping) -> str:
                 f'<li class="tone-{s_tone}">'
                 f'<div class="sig-row"><span class="sig-name">{_e(prefix + str(sig.get("name_zh", "")))}{sig_en_html}</span>'
                 f'<span class="sig-state">{_e(sig.get("state_zh", _STATE_ZH.get(s_state, "—")))}</span></div>'
-                f'<div class="sig-reason">{_e(sig.get("reason", ""))}{_e(obs_str)}</div>'
+                f'<div class="sig-reason">{_e(sig.get("reason", ""))}{_e(obs_str)} {_lag_badge(sig)}</div>'
                 "</li>"
             )
         detail_html = (
@@ -1005,9 +1018,10 @@ def _render_balance_sheet(module: Mapping, charts: Mapping) -> str:
 def _render_credit(module: Mapping, charts: Mapping) -> str:
     cards = list(module.get("cards") or ())
     oas_set = set((module.get("data") or {}).get("oas_ids") or ())
-    core = [c for c in cards if c.get("id") not in oas_set]
+    yield_ids = set((module.get("data") or {}).get("effective_yield_ids") or ())
+    core = [c for c in cards if c.get("id") not in oas_set | yield_ids]
     oas = [c for c in cards if c.get("id") in oas_set]
-    chart_ids = list(module.get("chart_ids") or ())
+    chart_ids = [id for id in module.get("chart_ids", ()) if id != "credit-effective-yields"]
 
     parts = []
     if core:
@@ -1022,6 +1036,12 @@ def _render_credit(module: Mapping, charts: Mapping) -> str:
     if oas:
         parts.append('<h4 class="sub-group-title is-secondary">各信用评级期权调整利差（OAS）明细</h4>')
         parts.append('<div class="grid">' + "".join(_render_card(c) for c in oas) + "</div>")
+    if yield_ids:
+        parts.append('<h4 class="sub-group-title">企业绝对融资成本（有效收益率）</h4>')
+        parts.append('<div class="grid grid-3">' + "".join(_render_card(c) for c in cards if c["id"] in yield_ids) + "</div>")
+        parts.append(_render_charts_grid(["credit-effective-yields"], charts, single=True))
+        parts.append('<p class="info-strip">信用利差衡量企业比基准利率多付多少。即使利差还在观察线内，'
+                     '较高的基准利率仍会推高融资成本。有效收益率反映按当前市场价格再融资的大致年利息负担。</p>')
     return _module_shell(module["id"], module["title_zh"], "".join(parts),
                          title_en=str(module.get("title_en") or ""),
                          subtitle="监测信用债利差分层扩张、短端商业票据压力及联储综合金融条件")
@@ -1173,7 +1193,7 @@ def _render_dark_pool(module: Mapping, charts: Mapping) -> str:
     )
 
 
-def _render_ai_summary(ai: Mapping | None) -> str:
+def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
     if not isinstance(ai, Mapping):
         return ""
     status = str(ai.get("status") or "unavailable").strip()
@@ -1197,6 +1217,7 @@ def _render_ai_summary(ai: Mapping | None) -> str:
     )
 
     if status in {"ready", "cached"} and headline:
+        notice_html = f'<p class="info-strip is-warn snapshot-notice">{_e(notice)}</p>' if notice else ""
         tone = _tone(ai.get("tone"))
         regime_label = str(ai.get("regime_label") or "").strip()
         regime_tilt = str(ai.get("regime_tilt") or "").strip()
@@ -1318,6 +1339,7 @@ def _render_ai_summary(ai: Mapping | None) -> str:
         return (
             f'<section class="module ai-summary-panel tone-{tone}" id="ai-summary" '
             f'data-ai-status="{_e(status)}" aria-label="AI 每日深度研报">'
+            f'{notice_html}'
             '<div class="ai-summary-head">'
             f'{head_left}'
             f'<div class="ai-badges">{"".join(badge_parts)}</div>'
@@ -1361,8 +1383,8 @@ def _render_ai_summary(ai: Mapping | None) -> str:
             '<div class="ai-badges"><span class="micro-tag">待配置密钥</span></div>'
             '</div>'
             '<div class="ai-placeholder-body">'
-            '<p>配置 <code>DEEPSEEK_API_KEY</code> 后，系统将在 DeepSeek 低谷半价时段'
-            '（早盘后 07:00–08:55、晚间 22:00–23:55 北京时间，以及低谷告警升级时）自动生成每日深度白话研报。</p>'
+            '<p>配置 <code>DEEPSEEK_API_KEY</code> 后，系统按北京时间早盘 08:05–08:30、晚间 22:00–23:55'
+            '及告警升级规则生成每日深度白话研报。</p>'
             '<p>研报生成与页面每小时刷新完全解耦、零阻塞；未配置密钥时，全站量化指标与交互图表照常运行。</p>'
             '</div>'
             '</section>'
@@ -1372,9 +1394,9 @@ def _render_ai_summary(ai: Mapping | None) -> str:
     if trigger == "disabled":
         note = "当前构建已暂停 AI 深度研报调用且暂无可沿用的历史报告；重新启用后将在下一个低谷半价窗口自动生成，全站量化数据不受影响。"
     elif trigger in {"peak_hours", "outside_schedule"}:
-        note = "当前处于非定时汇总时段且暂无可沿用的历史报告；系统将在下一个低谷半价窗口（07:00–08:55 或 22:00–23:55 北京时间）自动生成深度研报。"
+        note = "当前暂无历史报告。系统将在下一个汇总窗口（北京时间 08:05–08:30 或 22:00–23:55）自动生成研报。"
     else:
-        note = "当前 AI 深度研报暂不可用且暂无可沿用的历史缓存；系统将在下一个低谷半价窗口（07:00–08:55 或 22:00–23:55 北京时间）自动重试，全站量化数据不受影响。"
+        note = "当前 AI 深度研报暂不可用。系统将在下一个汇总窗口（北京时间 08:05–08:30 或 22:00–23:55）自动重试。"
 
     return (
         '<section class="module ai-summary-panel is-placeholder tone-gray" id="ai-summary" '
@@ -1557,7 +1579,7 @@ def _render_health_section(health: Mapping) -> str:
     stats_html = (
         '<div class="health-stats">'
         f'<div class="health-stat tone-gray"><div class="health-stat-label">监控数据源总数</div><div class="health-stat-val">{total}</div></div>'
-        f'<div class="health-stat tone-green"><div class="health-stat-label">在线最新</div><div class="health-stat-val">{live_n}</div></div>'
+        f'<div class="health-stat tone-green"><div class="health-stat-label">采集在线</div><div class="health-stat-val">{live_n}</div></div>'
         f'<div class="health-stat tone-yellow"><div class="health-stat-label">缓存回退</div><div class="health-stat-val">{cached_n}</div></div>'
         f'<div class="health-stat tone-red"><div class="health-stat-label">过期或不可用</div><div class="health-stat-val">{issue_n}</div></div>'
         "</div>"
@@ -1584,11 +1606,13 @@ def _render_health_section(health: Mapping) -> str:
         delay = row.get("delay_days")
         delay_txt = f"{int(delay)} 天" if _is_num(delay) else "—"
         issue_txt = row.get("issue_zh") or ("正常" if status == "live" else "—")
+        if row.get("provenance"):
+            issue_txt = f"{row['provenance']} · {issue_txt}"
         rows_html.append(
             f'<tr data-health-status="{_e(status)}">'
             + _td("数据来源", f'<strong>{_e(row.get("name_zh", row.get("id", "")))}</strong><span class="identity">{_e(row.get("id", ""))}</span>')
             + _td("状态", _badge(status_zh, color))
-            + _td("最新观测日", _e(row.get("observation_date") or "—"))
+            + _td("最新观测日", _e(row.get("observation_date") or "—") + _lag_badge(row))
             + _td("延迟天数", _e(delay_txt), cls="num")
             + _td("状态说明", _e(issue_txt))
             + "</tr>"
@@ -1712,7 +1736,8 @@ def render_dashboard_html(view_model: Mapping) -> str:
             if sid == "overview":
                 rank = {mid: i for i, mid in enumerate(_OVERVIEW_ORDER)}
                 sec_mods.sort(key=lambda m: rank.get(m.get("id"), 99))
-                inner = _render_ai_summary(view_model.get("ai_summary")) + "".join(
+                report = view_model.get("ai_summary")
+                inner = _render_ai_summary(report, snapshot_notice(report, view_model)) + "".join(
                     _render_module(m, charts) for m in sec_mods
                 )
             else:
@@ -1776,6 +1801,8 @@ def render_dashboard_html(view_model: Mapping) -> str:
         f"<h1>{title}</h1>"
         '<div class="build-meta">'
         f'<span>观测基准日 <strong>{_e(as_of)}</strong></span>'
+        f'<span>美股基准收盘日 <strong>{_e(view_model.get("market_close_date") or "待补")}</strong> '
+        f'{_e(view_model.get("market_close_symbol") or "")}</span>'
         f'<span>构建时间 <strong>{_e(beijing_time)}</strong></span>'
         f'<span>世界时 <strong>{_e(utc_time)}</strong></span>'
         "</div>"

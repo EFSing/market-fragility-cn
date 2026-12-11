@@ -4,6 +4,7 @@ from mfc.models import SourceStatus
 from mfc.sources.cboe import CboeSource, parse_cboe_csv
 from mfc.sources.cftc import CftcSource
 from mfc.sources.fred import FredSource
+from mfc.sources.yahoo import PriceBar
 
 
 def cboe_rows(*rows):
@@ -45,6 +46,31 @@ def test_cboe_falls_back_to_an_aligned_fred_pair(registry, mock_http, stamp):
     assert result.data[0].source == "FRED"
     assert result.data[0].vix == 18 and result.data[0].vix3m == 21
     assert registry.snapshot()["cboe:VIX"].status == SourceStatus.UNAVAILABLE
+
+
+def test_yahoo_extends_only_after_official_pair_and_only_on_shared_close_dates(registry, mock_http, stamp):
+    source = CboeSource(mock_http((cboe_rows((1, 15), (2, 19)), cboe_rows((1, 17)),
+                                   cboe_rows((1, 18), (3, 22)))), registry)
+    feeds = source.fetch_indices(as_of=stamp.date())
+
+    def bars(values):
+        return tuple(PriceBar(date(2026, 12, d), stamp, v, v, v, v, v, None) for d, v in values)
+
+    market = {"SPY": bars([(4, 600)]), "^VIX": bars([(1, 90), (3, 20), (4, 18), (7, 28)]),
+              "^VIX3M": bars([(1, 80), (2, 24), (3, 21), (7, 25)])}
+    curve = source.resolve_term_structure(feeds, market, as_of=stamp.date())
+    assert [(p.observation_date.day, p.vix, p.vix3m, p.vix9d, p.source) for p in curve.data] == [
+        (1, 15, 17, 18, "Cboe"), (3, 20, 21, 22, "Yahoo 次源同日补齐"),
+    ]
+    assert curve.health.provenance == "Yahoo 次源同日补齐" and curve.health.error is None
+    market["SPY"] = bars([(1, 600)])
+    assert source.resolve_term_structure(feeds, market, as_of=stamp.date()).data == curve.data[:1]
+    market["SPY"] = bars([(4, 600)])
+    market["^VIX3M"] = bars([(2, 23)])
+    assert source.resolve_term_structure({}, market, as_of=stamp.date()).data is None
+    market["^VIX3M"] = bars([(4, 24)])
+    only, = source.resolve_term_structure({}, market, as_of=stamp.date()).data
+    assert (only.vix, only.vix3m, only.vix9d, only.source) == (18, 24, None, "Yahoo 次源同日补齐")
 
 
 def test_cftc_tff_and_disaggregated_fields_and_codes(registry, mock_http, stamp):

@@ -240,9 +240,13 @@ class RecoverySignals:
     dealer_gex: DealerGex | None
 
 
-def sector_correlation(bars: dict[str, tuple[PriceBar, ...]], *, as_of: date) -> RecoveryVote:
+def sector_correlation(bars: dict[str, tuple[PriceBar, ...]], *, as_of: date,
+                       market_close_date: date | None = None) -> RecoveryVote:
     sectors = [bars_by_day(bars.get(id, ()), as_of, adjusted=True) for id in SECTOR_ETFS]
-    days = sorted(set().union(*sectors))[-22:]
+    lagging = [id for id, series in zip(SECTOR_ETFS, sectors) if market_close_date
+               and (not series or max(series) < market_close_date)]
+    common_end = max(set.intersection(*(set(series) for series in sectors)), default=None)
+    days = sorted(day for day in set().union(*sectors) if common_end and day <= common_end)[-22:]
     short, month, point = None, None, None
     if len(days) == 22 and all(set(days) <= series.keys() for series in sectors):
         data = np.asarray([[series[day].value for day in days] for series in sectors])
@@ -256,7 +260,7 @@ def sector_correlation(bars: dict[str, tuple[PriceBar, ...]], *, as_of: date) ->
     metric = indicator("sector_correlation", as_of, point, names=("板块 ETF 跨板块相关性", "Cross-sector ETF correlation"),
                        unit="相关系数", state=WATCH if confirmed else CONTEXT,
                        reason="11 个板块对齐的 10 日与 21 日平均两两相关性",
-                       details={"two_week": short, "one_month": month})
+                       details={"two_week": short, "one_month": month, "lagging_symbols": lagging})
     return RecoveryVote(metric, confirmed if metric.available else None)
 
 
@@ -279,7 +283,7 @@ def ndx_short_cover(ndx: TimeSeries | None, *, as_of: date, min_obs: int = 52) -
 def recovery_signals(
     vix: tuple[VixTermPoint, ...], funding: dict[str, tuple[FundingObservation, ...]],
     ndx: TimeSeries | None, sector_bars: dict[str, tuple[PriceBar, ...]], *, as_of: date,
-    gex: DealerGex | None = None,
+    gex: DealerGex | None = None, market_close_date: date | None = None,
 ) -> RecoverySignals:
     votes = {}
     term = max((row for row in vix if row.observation_date <= as_of), key=lambda row: row.observation_date, default=None)
@@ -287,7 +291,7 @@ def recovery_signals(
     point = SeriesPoint(term.observation_date, term.vix - term.vix3m, term.fetched_at) if term else None
     metric = indicator("vix_inversion", as_of, point, names=("VIX 期限倒挂", "VIX term inversion"),
                        unit="指数点", state=WATCH if inversion else CONTEXT,
-                       reason="同日 VIX 高于 VIX3M")
+                       reason="同日 VIX 高于 VIX3M", details={"source": term.source if term else None})
     votes["vix"] = RecoveryVote(metric, inversion if metric.available else None)
     for asset in ("BTC", "ETH"):
         latest = max((row for row in funding.get(asset, ()) if row.observation_date <= as_of and row.unit == UNIT
@@ -299,7 +303,7 @@ def recovery_signals(
                            unit=UNIT, age=1, state=WATCH if negative else CONTEXT, reason="已结算八小时费率低于零")
         votes[asset.lower()] = RecoveryVote(metric, negative if metric.available else None)
     votes["ndx"] = ndx_short_cover(ndx, as_of=as_of)
-    votes["sectors"] = sector_correlation(sector_bars, as_of=as_of)
+    votes["sectors"] = sector_correlation(sector_bars, as_of=as_of, market_close_date=market_close_date)
     confirmed = sum(vote.confirmed is True for vote in votes.values())
     usable = [vote.metric for vote in votes.values() if vote.confirmed is not None]
     value = (SeriesPoint(min(row.observation_date for row in usable), confirmed / len(usable) * 100,

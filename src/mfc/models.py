@@ -72,6 +72,7 @@ class SourceHealthRecord:
     frequency: str
     delay_days: int | None
     error: str | None = None
+    provenance: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

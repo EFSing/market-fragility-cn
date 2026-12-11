@@ -1,7 +1,26 @@
 from dataclasses import replace
 from datetime import date
+from math import isfinite
+from typing import TYPE_CHECKING
 
 from .models import TimeSeries
+
+if TYPE_CHECKING:
+    from .sources.yahoo import PriceBar
+
+
+def market_close_benchmark(market: dict[str, tuple["PriceBar", ...]], as_of: date) -> tuple[date | None, str | None]:
+    close, source = None, None
+    for symbol in ("SPY", "^GSPC"):
+        latest = max((bar.observation_date for bar in market.get(symbol, ())
+                      if bar.observation_date <= as_of and isfinite(bar.close) and bar.close > 0), default=None)
+        if latest is not None and (close is None or latest > close):
+            close, source = latest, symbol
+    return close, source
+
+
+def market_lag_days(observed: date | None, close: date | None) -> int | None:
+    return max(0, (close - observed).days) if close and observed else None
 
 
 def observation_age(observation_date: date, as_of: date) -> int:

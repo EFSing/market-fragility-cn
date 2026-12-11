@@ -13,8 +13,9 @@ from .content.explainers import (
     SIGNAL_STATES, STAGE_STATES, WHAT_TO_WATCH, explain_metric, explain_stage,
     format_value, key_takeaway, state_label, takeaway_context,
 )
+from .freshness import market_lag_days
 from .metrics._inputs import indicator
-from .metrics.conditions import FUNDING_RATES, FUNDING_VOLUMES, OAS_IDS, RATE_IDS
+from .metrics.conditions import EFFECTIVE_YIELDS, FUNDING_RATES, FUNDING_VOLUMES, OAS_IDS, RATE_IDS
 from .metrics.crowding import CFTC_CLASS_NAMES, CFTC_MARKET_NAMES
 from .metrics.engine import DashboardMetrics, MetricsInputs
 from .metrics.stats import Indicator, UNAVAILABLE
@@ -136,14 +137,18 @@ def _issue_label(row):
     return "超过鲜度门槛" if row.status == SourceStatus.STALE else ""
 
 
-def _health_table(health):
+def _health_table(health, market_close_date):
     rows = []
     for key, row in sorted(health.items()):
+        daily = row.frequency.startswith(("Daily", "日频"))
+        days = market_lag_days(row.observation_date, market_close_date) if daily and key != "fred:IOER" else None
         rows.append({
             "id": key, "name_zh": _source_label(key), "status": row.status.value,
             "status_zh": row.status.label_zh, "color": _COLORS[row.status],
             "observation_date": row.observation_date, "fetched_at": row.fetched_at,
             "checked_at": row.checked_at, "delay_days": row.delay_days,
+            "provenance": row.provenance,
+            "lag_calendar_days": days, "lagging_market_close": bool(days),
             # 采集异常详情保留在本地健康状态中。
             "issue_zh": _issue_label(row), "diagnostic": None,
         })
@@ -228,11 +233,23 @@ def build_view_model(
     """返回版本化的看板字典，日期为 ISO 字符串、无非有限数值。"""
     charts = build_charts(metrics, inputs)
     modules = []
+    close = metrics.market_close_date
+    daily_cards = {"FSI", "funding_price", "NYFED_REPO", "funding_locus", "secured_median", "repo_tail",
+                   "HY_IG", "CCC_BB", "CP_TBILL", "TBILL_SOFR", "DGS2_VOL", "DGS10_VOL",
+                   "vix_inversion", "sector_correlation"}
+    daily_modules = {"spy-concentration", "ai-breadth", "market-tape", "dealer-gex", "dark-pool-dix"}
 
     def module(id, section, title, title_en, cards=(), chart_ids=(), **data):
         serialized = [item if isinstance(item, dict) else _card(item, health) for item in cards]
+        for card in serialized:
+            key = card["id"]
+            spec = CATALOG.get(key)
+            daily = (id in daily_modules or key in daily_cards or card.get("mixed_cadence")
+                     or spec and spec.frequency.startswith("Daily") and not spec.discontinued_after)
+            days = market_lag_days(card["observation_date"], close) if daily else None
+            card.update(lag_calendar_days=days, lagging_market_close=bool(days))
         modules.append({"id": id, "section": section, "title_zh": title, "title_en": title_en,
-                        "cards": serialized, "chart_ids": tuple(chart_ids), "data": data})
+                        "cards": serialized, "chart_ids": tuple(chart_ids), "data": data, "market_close_date": close})
 
     metrics_day = metrics.as_of
     chain = metrics.chain
@@ -289,7 +306,8 @@ def build_view_model(
            tuple(metrics.balance.indicators.values()), ("net-liquidity-history", "liquidity-contributions", "rmp-history"))
     module("credit", "conditions", "信用利差与金融条件", "Credit Spreads & Financial Conditions",
            tuple(metrics.credit.indicators.values()),
-           ("credit-oas", "credit-spreads", "financial-conditions"), oas_ids=OAS_IDS)
+           ("credit-oas", "credit-spreads", "financial-conditions", "credit-effective-yields"),
+           oas_ids=OAS_IDS, effective_yield_ids=tuple(EFFECTIVE_YIELDS))
     rate_order = (*RATE_IDS, "DGS10_VOL", "DGS2_VOL")
     module("rates", "conditions", "利率与期限溢价", "Rates & Term Premium",
            tuple(metrics.rates.indicators[id] for id in rate_order),
@@ -335,6 +353,7 @@ def build_view_model(
            weeks=calendar.weeks, events=tuple({**asdict(item), "status_zh": item.status.label_zh} for item in calendar.events))
     model = {
         "schema_version": 1, "title_zh": "美股与美元流动性脆弱性看板", "as_of": metrics_day,
+        "market_close_date": close, "market_close_symbol": metrics.market_close_symbol,
         "built_at": {"utc": built_at.astimezone(UTC), "beijing": built_at.astimezone(BEIJING)},
         "mode": "fixture" if fixture else "live",
         "mode_label_zh": "离线演练数据" if fixture else "公开来源数据",
@@ -342,6 +361,6 @@ def build_view_model(
         "sections": tuple({"id": id, "title_zh": name_zh, "title_en": name_en} for id, name_zh, name_en in SECTIONS),
         "modules": modules, "charts": charts,
         "chart_interactions": {"funding_charts": FUNDING_CHARTS, "funding_ranges": date_ranges(metrics_day)},
-        "health": _health_table(health),
+        "health": _health_table(health, close),
     }
     return json_value(model)

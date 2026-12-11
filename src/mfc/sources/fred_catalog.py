@@ -111,6 +111,12 @@ CATALOG = {item.id: item for item in (
     spec("DTWEXBGS", "名义广义美元指数", "Nominal Broad U.S. Dollar Index", "rates", "2006-01-02", ("Index Jan 2006=100", "指数点（2006 年 1 月=100）", 1.0), DAILY, 8, "context"),
     spec("VIXCLS", "Cboe 波动率指数 VIX", "CBOE Volatility Index: VIX", "vol", "1990-01-02", INDEX, DAILY_CLOSE, 5, "context"),
     spec("VXVCLS", "Cboe 标普 500 三个月波动率指数", "CBOE S&P 500 3-Month Volatility Index", "vol", "2007-12-04", INDEX, DAILY_CLOSE, 5, "context"),
+    spec("BAMLC0A0CMEY", "美国投资级公司债有效收益率", "US Investment Grade Corporate Effective Yield",
+         "credit", _ICE_START, PERCENT, DAILY_CLOSE),
+    spec("BAMLH0A0HYM2EY", "美国高收益债有效收益率", "US High Yield Effective Yield",
+         "credit", _ICE_START, PERCENT, DAILY_CLOSE),
+    spec("BAMLH0A3HYCEY", "美国 CCC 及以下高收益债有效收益率", "US CCC & Lower High Yield Effective Yield",
+         "credit", _ICE_START, PERCENT, DAILY_CLOSE),
 )}
 
 FRED_IDS = tuple(id for id, item in CATALOG.items() if item.provider == "FRED")

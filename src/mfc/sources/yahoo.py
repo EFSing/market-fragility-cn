@@ -9,13 +9,14 @@ from mfc.models import utc_now
 
 from ._values import number
 
-WEEKLY_TICKERS = ("^GSPC", "^VIX")
+WEEKLY_TICKERS = ("^GSPC",)
 AI_TICKERS = (
     "NVDA", "MU", "MSFT", "GOOGL", "AMZN", "META", "AVGO", "ORCL", "VRT", "ETN",
     "PWR", "CEG", "TSM", "ANET", "DELL", "SMCI", "KLAC", "AMAT", "LRCX",
 )
 SECTOR_ETFS = ("XLK", "XLF", "XLV", "XLY", "XLP", "XLE", "XLI", "XLB", "XLU", "XLRE", "XLC")
-DAILY_TICKERS = (*AI_TICKERS, "SMH", "SOXX", "SPY", "QQQ", "RSP", "IWM", "GLD", "USO", *SECTOR_ETFS)
+DAILY_TICKERS = (*AI_TICKERS, "SMH", "SOXX", "SPY", "QQQ", "RSP", "IWM", "GLD", "USO", *SECTOR_ETFS,
+                 "^VIX", "^VIX3M")
 OPTION_TICKERS = ("SPY", "QQQ")
 
 
@@ -140,15 +141,29 @@ class YahooSource:
         ticker = ticker.upper()
         weekly = ticker in WEEKLY_TICKERS
         if period is None:
-            period = "max" if weekly else "4y"
+            period = "max" if weekly or ticker == "^VIX" else "4y"
         frequency, age = ("Weekly", 10) if weekly else ("Daily", 7)
         data = ()
         error = None
         try:
             if ticker not in (*DAILY_TICKERS, *WEEKLY_TICKERS):
                 raise ValueError(f"未配置 Yahoo 行情代码 {ticker}")
-            history = yf.Ticker(ticker).history(period=period, interval="1d", auto_adjust=False, timeout=10)
-            data = parse_price_bars(history, utc_now())
+            instrument = yf.Ticker(ticker)
+            history = instrument.history(period=period, interval="1d", auto_adjust=False, timeout=10)
+            fetched = utc_now()
+            local = pd.Timestamp(fetched).tz_convert("America/New_York")
+            # Yahoo can include the still-trading session in a daily response.
+            # VIX indices continue calculating until 16:15 ET.
+            session_end = local.normalize() + pd.Timedelta(hours=16, minutes=15 if ticker in {"^VIX", "^VIX3M"} else 0)
+            if local < session_end and not history.empty:
+                metadata = getattr(instrument, "history_metadata", {}) or {}
+                raw_end = metadata.get("currentTradingPeriod", {}).get("regular", {}).get("end")
+                reported = _timestamp(raw_end)
+                if reported and reported.astimezone(local.tzinfo).date() == local.date():
+                    session_end = reported
+            cutoff = local.date() - timedelta(days=(local < session_end))
+            data = tuple(bar for bar in parse_price_bars(history, fetched)
+                         if bar.observation_date <= min(as_of or cutoff, cutoff))
             if weekly:
                 data = weekly_bars(data)
             if not data:

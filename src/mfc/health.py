@@ -68,6 +68,7 @@ def result[T](
     expired: bool = False,
     error: str | None = None,
     discontinued_after: date | None = None,
+    provenance: str | None = None,
 ) -> FetchResult[T]:
     checked_at = checked_at or utc_now()
     as_of = as_of or checked_at.date()
@@ -84,7 +85,7 @@ def result[T](
     else:
         status = SourceStatus.CACHED if cached else SourceStatus.LIVE
     record = SourceHealthRecord(source, status, observation_date, fetched_at, checked_at,
-                                frequency, delay, error)
+                                frequency, delay, error, provenance)
     registry.register(record)
     return FetchResult(data, record)
 

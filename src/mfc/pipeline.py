@@ -101,7 +101,7 @@ def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClie
         "fed:h41": fed.fetch_h41, "fed:iorb": fed.fetch_iorb, "fed:fomc": fed.fetch_fomc,
         "treasury:dts": treasury.fetch_dts, "treasury:coupons": partial(treasury.fetch_coupon_auctions,
                                                                         lookback_days=365 * 8, max_pages=16),
-        "treasury:upcoming": treasury.fetch_upcoming, "cboe:term_structure": cboe.fetch_term_structure,
+        "treasury:upcoming": treasury.fetch_upcoming, "cboe:indices": cboe.fetch_indices,
         "ssga:spy": ssga.fetch, "cftc:tff": cftc.fetch_tff, "cftc:disaggregated": cftc.fetch_disaggregated,
         "crypto:BTC": partial(crypto.fetch, "BTC"), "crypto:ETH": partial(crypto.fetch, "ETH"),
         DIX_SOURCE_ID: partial(dix.fetch, save_state=save_state),
@@ -114,6 +114,8 @@ def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClie
         if (feed := _data(data.get(f"nyfed:{id}"))) is not None:
             rates[id] = feed
     market, options = data.get("yahoo", ({}, ()))
+    curve = cboe.resolve_term_structure(data.get("cboe:indices", {}), market, as_of=as_of,
+                                        fred_feeds=data.get("fred", {}))
     dix_data = data.get(DIX_SOURCE_ID)
     return MetricsInputs(
         fred=_series(data.get("fred")), h41=_series(data.get("fed:h41")), nyfed=rates,
@@ -121,7 +123,7 @@ def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClie
         cftc={**(_data(data.get("cftc:tff")) or {}), **(_data(data.get("cftc:disaggregated")) or {})},
         auctions=_data(data.get("treasury:coupons")) or (), upcoming_auctions=_data(data.get("treasury:upcoming")) or (),
         funding_rates={id: _data(data.get(f"crypto:{id}")) or () for id in ("BTC", "ETH")},
-        vix_curve=_data(data.get("cboe:term_structure")) or (), spy_holdings=_data(data.get("ssga:spy")),
+        vix_curve=curve.data or (), spy_holdings=_data(data.get("ssga:spy")),
         dts=_data(data.get("treasury:dts")), fomc=_data(data.get("fed:fomc")), fed_iorb=_data(data.get("fed:iorb")),
         dix_history=_data(dix_data) or (), dix_cached=bool(dix_data and dix_data.status == SourceStatus.CACHED),
     )
@@ -138,35 +140,42 @@ def _copy_input_state(source: Path, scratch: Path, *, include_local_state=True):
 
 def _fixture_health(inputs, health, as_of, *, cached_fred):
     def record(key, data=None, *, day=None, stamp=None, age=7, frequency="日频", cached=False,
-               discontinued_after=None):
+               discontinued_after=None, provenance=None):
         if data is not None and hasattr(data, "observation_date"):
             day, stamp = data.observation_date, data.fetched_at
         result(health, key, data, as_of=as_of, frequency=frequency, max_age_days=age,
-               observation_date=day, fetched_at=stamp, cached=cached, discontinued_after=discontinued_after)
+               observation_date=day, fetched_at=stamp, cached=cached, discontinued_after=discontinued_after,
+               provenance=provenance)
 
     if not cached_fred:
         for id in FRED_IDS:
             item = inputs.fred.get(id)
-            record(f"fred:{id}", item, age=item.max_age_days if item else 7,
+            record(f"fred:{id}", item, age=item.max_age_days if item else 7, frequency=CATALOG[id].frequency,
                    discontinued_after=CATALOG[id].discontinued_after)
     for group, prefix in ((inputs.nyfed, "nyfed"), (inputs.h41, "fed:h41"), (inputs.cftc, "cftc")):
         for id, feed in group.items():
-            record(f"{prefix}:{id}", feed, age=feed.max_age_days)
+            record(f"{prefix}:{id}", feed, age=feed.max_age_days,
+                   frequency="Weekly" if prefix == "cftc" else feed.frequency)
     for id in (*WEEKLY_TICKERS, *DAILY_TICKERS):
         bars = inputs.market.get(id, ())
-        record(f"yahoo:price:{id}", bars[-1] if bars else None, age=10 if id in WEEKLY_TICKERS else 5)
+        weekly = id in WEEKLY_TICKERS
+        record(f"yahoo:price:{id}", bars[-1] if bars else None, age=10 if weekly else 5,
+               frequency="Weekly" if weekly else "Daily")
     for chain in inputs.option_chains:
-        record(f"yahoo:options:{chain.symbol}:{chain.expiration}", chain, age=5)
+        record(f"yahoo:options:{chain.symbol}:{chain.expiration}", chain, age=5, frequency="每次查询")
     for symbol, rates in inputs.funding_rates.items():
         record(f"crypto:{symbol}", rates[-1] if rates else None, age=1, frequency="八小时")
     if inputs.vix_curve:
         latest = inputs.vix_curve[-1]
-        for id in ("VIX", "VIX9D", "VIX3M", "term_structure"):
-            record(f"cboe:{id}", latest, age=7)
+        official = [row for row in inputs.vix_curve if row.source.startswith("Cboe")]
+        for id in ("VIX", "VIX9D", "VIX3M"):
+            row = next((row for row in reversed(official) if id != "VIX9D" or row.vix9d is not None), None)
+            record(f"cboe:{id}", row, age=7)
+        record("cboe:term_structure", latest, age=7, provenance=latest.source)
     for key, rows in (("treasury:coupons", inputs.auctions), ("treasury:upcoming", inputs.upcoming_auctions)):
         if rows:
             latest = max(rows, key=lambda row: row.observation_date)
-            record(key, latest, age=21)
+            record(key, latest, age=21, frequency="拍卖公告／结果")
     record("treasury:dts", inputs.dts)
     record("fed:iorb", inputs.fed_iorb, age=10)
     if inputs.fomc:

@@ -10,8 +10,8 @@ from mfc.sources.fred_catalog import CATALOG, FRED_IDS
 
 
 def test_catalog_covers_every_listed_identifier():
-    assert len(CATALOG) == 57
-    assert len(FRED_IDS) == 55
+    assert len(CATALOG) == 60
+    assert len(FRED_IDS) == 58
     assert {id for id in CATALOG if id not in FRED_IDS} == {"BGCR", "BGCRVOL"}
     assert {spec.block for spec in CATALOG.values()} == {"funding", "backstop", "fedbs", "credit", "rates", "vol"}
     assert all(spec.name_zh and spec.name_en and spec.max_age_days > 0 for spec in CATALOG.values())
