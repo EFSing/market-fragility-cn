@@ -112,18 +112,27 @@ class AiBreadth:
     above_50: Indicator
     above_200: Indicator
     relative_strength: dict[str, Indicator]
+    history: pd.DataFrame
 
 
 def ai_breadth(bars: dict[str, tuple[PriceBar, ...]], *, as_of: date) -> AiBreadth:
     members = {id: bars_by_day(bars.get(id, ()), as_of, adjusted=True) for id in AI_TICKERS}
+    prices = pd.DataFrame({id: {day: p.value for day, p in rows.items()}
+                           for id, rows in members.items()}, dtype=float).sort_index()
+    breadth = pd.DataFrame(index=prices.index)
     metrics = []
     for window in (50, 200):
+        average = prices.apply(lambda closes: closes.dropna().rolling(window).mean().reindex(prices.index))
+        above = prices.gt(average).where(average.notna()).astype(float)
+        breadth[f"above_{window}_pct"] = above.mean(axis=1) * 100
+        breadth[f"count_{window}"] = above.count(axis=1)
         evaluated = []
-        for id, history in members.items():
-            latest = most_recent(history)
-            if latest and (as_of - latest.observation_date).days <= 5 and len(history) >= window:
-                ma = mean([point.value for point in history.values()][-window:])
-                evaluated.append((id, latest, latest.value > ma))
+        for symbol, rows in members.items():
+            latest = most_recent(rows)
+            if latest and (as_of - latest.observation_date).days <= 5:
+                flag = above.at[latest.observation_date, symbol]
+                if pd.notna(flag):
+                    evaluated.append((symbol, latest, bool(flag)))
         hits = sum(above for _, _, above in evaluated)
         point = (SeriesPoint(min(item.observation_date for _, item, _ in evaluated), 100 * hits / len(evaluated),
                              max(item.fetched_at for _, item, _ in evaluated)) if evaluated else None)
@@ -133,6 +142,9 @@ def ai_breadth(bars: dict[str, tuple[PriceBar, ...]], *, as_of: date) -> AiBread
             details={"above": hits, "evaluable": len(evaluated), "basket_size": len(AI_TICKERS),
                      "members": tuple((id, above) for id, _, above in evaluated)},
         ))
+    changes = prices.pct_change(20, fill_method=None)
+    breadth["deep_drop_pct"] = changes.le(-.10 + 1e-12).where(changes.notna()).mean(axis=1) * 100
+    breadth["count_20"] = changes.count(axis=1)
     relatives = {}
     for symbol in ("SMH", "SOXX"):
         ratios = price_ratio(bars, symbol, "SPY", as_of)
@@ -145,4 +157,4 @@ def ai_breadth(bars: dict[str, tuple[PriceBar, ...]], *, as_of: date) -> AiBread
                      "ma_200": finite(moving_average(values, 200)[-1]) if values else None,
                      "return_60_pct": 100 * (values[-1] / values[-61] - 1) if len(values) >= 61 else None},
         )
-    return AiBreadth(*metrics, relatives)
+    return AiBreadth(*metrics, relatives, breadth)

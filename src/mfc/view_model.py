@@ -18,6 +18,7 @@ from .metrics._inputs import indicator
 from .metrics.conditions import EFFECTIVE_YIELDS, FUNDING_RATES, FUNDING_VOLUMES, OAS_IDS, RATE_IDS
 from .metrics.crowding import CFTC_CLASS_NAMES, CFTC_MARKET_NAMES
 from .metrics.engine import DashboardMetrics, MetricsInputs
+from .metrics.parallel_stress import AI_ID, CREDIT_ID
 from .metrics.stats import Indicator, UNAVAILABLE
 from .models import SourceHealthRecord, SourceStatus
 from .render.charts import FUNDING_CHARTS, build_charts, date_ranges
@@ -26,6 +27,7 @@ from .sources.fred_catalog import CATALOG
 
 SECTIONS = (
     ("overview", "总览", "Overview"),
+    ("parallel-stress", "信用与 AI 压力", "Credit & AI Stress"),
     ("backdrop", "L1 宏观背景", "L1 · Backdrop"),
     ("conditions", "L2 融资与流动性", "L2 · Funding & Liquidity"),
     ("crowding", "L3 持仓拥挤度", "L3 · Crowding"),
@@ -237,7 +239,7 @@ def build_view_model(
     daily_cards = {"FSI", "funding_price", "NYFED_REPO", "funding_locus", "secured_median", "repo_tail",
                    "HY_IG", "CCC_BB", "CP_TBILL", "TBILL_SOFR", "DGS2_VOL", "DGS10_VOL",
                    "vix_inversion", "sector_correlation"}
-    daily_modules = {"spy-concentration", "ai-breadth", "market-tape", "dealer-gex", "dark-pool-dix"}
+    daily_modules = {"spy-concentration", "ai-breadth", "market-tape", "dealer-gex", "dark-pool-dix", CREDIT_ID, AI_ID}
 
     def module(id, section, title, title_en, cards=(), chart_ids=(), **data):
         serialized = [item if isinstance(item, dict) else _card(item, health) for item in cards]
@@ -248,8 +250,10 @@ def build_view_model(
                      or spec and spec.frequency.startswith("Daily") and not spec.discontinued_after)
             days = market_lag_days(card["observation_date"], close) if daily else None
             card.update(lag_calendar_days=days, lagging_market_close=bool(days))
-        modules.append({"id": id, "section": section, "title_zh": title, "title_en": title_en,
-                        "cards": serialized, "chart_ids": tuple(chart_ids), "data": data, "market_close_date": close})
+        item = {"id": id, "section": section, "title_zh": title, "title_en": title_en,
+                "cards": serialized, "chart_ids": tuple(chart_ids), "data": data, "market_close_date": close}
+        modules.append(item)
+        return item
 
     metrics_day = metrics.as_of
     chain = metrics.chain
@@ -304,10 +308,31 @@ def build_view_model(
            ("locus-spreads", "locus-volume", "repo-tail-history", "backstop-history"), locus=locus.locus)
     module("balance-sheet", "conditions", "联储资产负债表与净流动性", "Fed Balance Sheet & Net Liquidity",
            tuple(metrics.balance.indicators.values()), ("net-liquidity-history", "liquidity-contributions", "rmp-history"))
-    module("credit", "conditions", "信用利差与金融条件", "Credit Spreads & Financial Conditions",
-           tuple(metrics.credit.indicators.values()),
-           ("credit-oas", "credit-spreads", "financial-conditions", "credit-effective-yields"),
-           oas_ids=OAS_IDS, effective_yield_ids=tuple(EFFECTIVE_YIELDS))
+    credit = module("credit", "conditions", "信用利差与金融条件", "Credit Spreads & Financial Conditions",
+                    tuple(metrics.credit.indicators.values()),
+                    ("credit-oas", "credit-spreads", "financial-conditions", "credit-effective-yields"),
+                    oas_ids=OAS_IDS, effective_yield_ids=tuple(EFFECTIVE_YIELDS))
+    anchors = [card for card in credit["cards"] if card["id"] in EFFECTIVE_YIELDS]
+    confirmed = len(chain.headline.details.get("confirmed_stages", ()))
+    lines = [{"target": "fragility-chain", "name_zh": "系统流动性传导链", "name_en": "System Liquidity",
+              "state_zh": state_label(chain.headline), "color": chain.headline.state.color,
+              "summary": f"{confirmed}/5 阶段确认" + ("" if chain.state_known else " · 部分待补验")}]
+    for track in (metrics.corporate_private_credit, metrics.ai_capex_sensitivity):
+        head = track.headline
+        counts = head.details
+        display = f"{counts['active_count']}/{counts['evaluable_count']} 项触发"
+        headline = _card(head, health, display=display,
+                         explanation=(WHAT_TO_WATCH[head.id], head.reason))
+        chart_ids = [head.id + "-relative", head.id + "-counts"]
+        if head.id == AI_ID:
+            chart_ids.append("ai-stress-breadth")
+        module(head.id, "parallel-stress", head.name_zh, head.name_en, (headline, *track.signals.values()), chart_ids,
+               effective_yields=anchors if head.id == CREDIT_ID else [], **counts)
+        lines.append({"target": head.id, "name_zh": head.name_zh, "name_en": head.name_en,
+                      "state_zh": headline["state_zh"], "color": headline["color"], "summary": display,
+                      "lagging_market_close": headline["lagging_market_close"],
+                      "lag_calendar_days": headline["lag_calendar_days"], "partial": bool(counts["missing"])})
+    module("parallel-overview", "overview", "三线并行风险总览", "Risk Overview", lines=lines)
     rate_order = (*RATE_IDS, "DGS10_VOL", "DGS2_VOL")
     module("rates", "conditions", "利率与期限溢价", "Rates & Term Premium",
            tuple(metrics.rates.indicators[id] for id in rate_order),

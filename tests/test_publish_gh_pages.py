@@ -116,7 +116,7 @@ def test_failed_local_publish_cleans_up_without_touching_source_state(publish_pa
 def test_publisher_rejects_invalid_page_and_dangerous_branch(publish_page, local_repos):
     workspace, bare = local_repos
     invalid = publish_page(omit_section="rates")
-    with pytest.raises(GuardError, match="21"):
+    with pytest.raises(GuardError, match="24 个看板模块"):
         publish_gh_pages(invalid, remote_url=str(bare), repository=workspace)
     for branch in ("main", "master", "refs/heads/gh-pages", "HEAD", "a..b", "@{-1}"):
         with pytest.raises(PublishError):

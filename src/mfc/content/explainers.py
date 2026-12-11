@@ -5,6 +5,17 @@ from mfc.models import SourceStatus
 from mfc.sources.fred_catalog import CATALOG
 
 WHAT_TO_WATCH = {
+    "corporate-private-credit": "比较债券、贷款、私人信贷和银行股，看有多少市场同时反映融资变难。",
+    "ai-capex-sensitivity": "比较重资产基建、数据中心和芯片，并看压力是否扩大到更多 AI 公司。",
+    "HYG_IEI": "用 3–7 年美债作久期较接近的参照，比值下跌说明高收益债相对走弱。",
+    "HYG_LQD": "比值下跌说明高收益债落后于投资级债，信用较弱的借款人更受压力。",
+    "BIZD_SPY": "比值下跌说明向中型企业放贷的上市机构跑输大盘，可用来观察私人信贷压力。",
+    "BKLN_IEI": "比值下跌说明杠杆贷款跑输中期美债，浮息借款人的融资压力值得关注。",
+    "BANK_SPILLOVER": "同时观察商业银行和区域银行相对大盘的表现，读数是两者中较小的回撤幅度（负值）。",
+    "AI_CAPEX_VS_HYPERSCALER": "比值下跌说明重资产基建公司落后于现金流充裕的大厂，可能反映对融资和回报的担忧。",
+    "DC_REIT_SPY": "比值下跌说明两家数据中心地产信托整体跑输大盘，可观察扩建融资的敏感度。",
+    "SMH_SPY_STRESS": "比较芯片股和大盘过去 20 日与 60 日的表现，比值下行说明上游相对走弱。",
+    "AI_BREADTH_STRESS": "看过去 20 日跌幅至少一成的公司占比，再核对站上中长期均线的公司是否也在减少。",
     "fragility_chain": "把融资到市场波动的五个阶段串起来，看压力走到了哪一步。",
     "FSI": "把回购、银行间融资和成交尾端的压力放在一起比较。",
     "recent_changes": "回看一周前的状态，找到变化最大的指标和传导阶段。",
@@ -95,6 +106,8 @@ _UNTRIGGERED_RECOVERY_IDS = frozenset({
 def state_label(metric: Indicator) -> str:
     if metric.source_status in {SourceStatus.CACHED, SourceStatus.STALE}:
         return metric.source_status.label_zh
+    if "label_zh" in metric.details and "evaluable_count" in metric.details:
+        return metric.details["label_zh"]
     if metric.state == CONTEXT:
         if metric.id in _UNTRIGGERED_RECOVERY_IDS or (
             metric.id == "recovery" and not metric.details.get("confirmed")

@@ -23,6 +23,43 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
   const server = await startHtmlServer(htmlPath);
   const browser = await launchBrowser();
   try {
+    async function verifyParallelTracks(page) {
+      const overview = page.locator('#parallel-overview');
+      const links = overview.locator('a');
+      assert.deepEqual(await links.evaluateAll(nodes => nodes.map(node => node.hash)), [
+        '#fragility-chain', '#corporate-private-credit', '#ai-capex-sensitivity',
+      ]);
+      const boxes = await links.evaluateAll(nodes => nodes.map(node => {
+        const { x, y, width } = node.getBoundingClientRect();
+        return { x, y, width };
+      }));
+      if (page.viewportSize().width >= 1000) {
+        assert.ok(boxes.every(box => box.y === boxes[0].y));
+      } else {
+        assert.ok(boxes.every((box, i) => box.width > 0 && (!i || box.y > boxes[i - 1].y)));
+      }
+      for (const id of ['corporate-private-credit', 'ai-capex-sensitivity']) {
+        await overview.locator(`a[href="#${id}"]`).click();
+        const module = page.locator(`#${id}`);
+        const inspector = module.locator(`[data-inspector-for="${id}-relative"]`);
+        const plot = module.locator(`#${id}-relative .nsewdrag`);
+        const index = async () => Number(await inspector.getAttribute('data-pinned-index'));
+        const last = await index();
+        const box = await plot.boundingBox();
+        await plot.click({ position: { x: box.width * .45, y: box.height * .5 } });
+        await page.waitForFunction(({id, last}) =>
+          Number(document.querySelector(`[data-inspector-for="${id}-relative"]`).dataset.pinnedIndex) < last,
+          { id, last });
+        const pinned = await index();
+        await inspector.locator('[data-step="-1"]').click();
+        assert.equal(await index(), pinned - 1);
+        await inspector.locator('[data-step="1"]').click();
+        assert.equal(await index(), pinned);
+        await inspector.locator('[data-step="latest"]').click();
+        assert.equal(await index(), last);
+      }
+    }
+
     async function verifyEffectiveYields(page, width) {
       const inspector = page.locator('[data-inspector-for="credit-effective-yields"]');
       const panel = page.locator('#credit-effective-yields');
@@ -78,6 +115,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
 
     await assertNoHorizontalOverflow(page, '桌面端 1440x900');
     await verifyEffectiveYields(page, 1440);
+    await verifyParallelTracks(page);
 
     // 全页 DOM 零重复 [id] 校验
     const dupIdsDesktop = await page.evaluate(() => {
@@ -168,7 +206,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       assert.ok(part.text.length > 0 && part.h > 0, `桌面端 #ai-summary 缺少或隐藏段 ${part.key}: ${JSON.stringify(part)}`);
     }
 
-    // 全部 112 张卡片可见、含常驻 2 行白话及专业英文术语副标
+    // 全部 123 张卡片可见、含常驻 2 行白话及专业英文术语副标
     const cardAudit = await page.evaluate(() => {
       const cards = Array.from(document.querySelectorAll('.metric-card'));
       const broken = [];
@@ -200,13 +238,13 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
         .filter((el) => el.textContent.trim() && el.getBoundingClientRect().height > 0).length;
       return { count: cards.length, broken, modEnCount, zoneEnCount, stageEnCount };
     });
-    assert.equal(cardAudit.count, 112, `卡片数量不符: ${cardAudit.count}`);
+    assert.equal(cardAudit.count, 123, `卡片数量不符: ${cardAudit.count}`);
     assert.deepEqual(cardAudit.broken, [], `存在卡片白话或英文副标异常: ${JSON.stringify(cardAudit.broken)}`);
-    assert.ok(cardAudit.modEnCount >= 21, `模块英文副标数量不足: ${cardAudit.modEnCount}`);
-    assert.equal(cardAudit.zoneEnCount, 7, `章节英文副标数量不足: ${cardAudit.zoneEnCount}`);
+    assert.ok(cardAudit.modEnCount >= 24, `模块英文副标数量不足: ${cardAudit.modEnCount}`);
+    assert.equal(cardAudit.zoneEnCount, 8, `章节英文副标数量不足: ${cardAudit.zoneEnCount}`);
     assert.equal(cardAudit.stageEnCount, 5, `五阶段传导链英文副标数量不足: ${cardAudit.stageEnCount}`);
 
-    // 全站 39 张非空图表初始即显示最新观测读数条（无 NaN/undefined）且含垂直定位标线
+    // 全站 44 张非空图表初始即显示最新观测读数条（无 NaN/undefined）且含垂直定位标线
     const inspectorInitAudit = await page.evaluate(() => {
       const inspectors = Array.from(document.querySelectorAll('.chart-inspector'));
       const bad = [];
@@ -230,7 +268,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       }
       return { count: inspectors.length, bad };
     });
-    assert.equal(inspectorInitAudit.count, 39, `图表读数条数量不符: ${inspectorInitAudit.count}`);
+    assert.equal(inspectorInitAudit.count, 44, `图表读数条数量不符: ${inspectorInitAudit.count}`);
     assert.deepEqual(inspectorInitAudit.bad, [], `图表初始读数条或定位线异常: ${JSON.stringify(inspectorInitAudit.bad)}`);
 
     // FSI 历史图：验证 ◀ / ▶ / 最新 按钮、键盘方向键与原有警戒带/参考线 100% 完好保留
@@ -579,6 +617,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     // 2. 移动端 390x844 验收、双 Bug 强回归门禁与 v3 截图
     const mobile = await openDashboard(browser, server.url, { width: 390, height: 844 });
     await verifyEffectiveYields(mobile.page, 390);
+    await verifyParallelTracks(mobile.page);
     assert.deepEqual(mobile.pageErrors, [], `移动端存在 pageerror: ${mobile.pageErrors.join('; ')}`);
     assert.deepEqual(mobile.consoleErrors, [], `移动端存在 console.error: ${mobile.consoleErrors.join('; ')}`);
     await assertNoHorizontalOverflow(mobile.page, '移动端 390x844');
@@ -980,7 +1019,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.deepEqual(consoleErrors, []);
     await mobile.context.close();
 
-    console.log('PASS test_dashboard_browser.mjs (21 modules, 112 bilingual cards, 39 chart inspectors, AI summary + dual-axis DIX verified across 360/390/768/1440 viewports)');
+    console.log('PASS test_dashboard_browser.mjs (24 modules, 123 bilingual cards, 44 chart inspectors, AI summary + dual-axis DIX verified across 360/390/768/1440 viewports)');
   } finally {
     await browser.close();
     await server.close();

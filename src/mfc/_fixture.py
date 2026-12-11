@@ -15,7 +15,7 @@ from .sources.fred_catalog import CATALOG
 from .sources.squeezemetrics import DIX_HISTORY_LIMIT, DixObservation
 from .sources.ssga import SpyConcentration, SpyConcentrationHistory
 from .sources.treasury import Auction
-from .sources.yahoo import DAILY_TICKERS, OptionChain, OptionContract, PriceBar
+from .sources.yahoo import DAILY_TICKERS, PARALLEL_TICKERS, OptionChain, OptionContract, PriceBar
 
 
 def build_fixture_inputs(as_of: date) -> MetricsInputs:
@@ -95,8 +95,10 @@ def build_fixture_inputs(as_of: date) -> MetricsInputs:
 
     market = {}
     common_moves = rng.normal(.00053, .009, len(business))
+    parallel_rng = np.random.default_rng(2719)
     for i, id in enumerate(symbol for symbol in DAILY_TICKERS if not symbol.startswith("^")):
-        moves = common_moves * (.35 + .1 * (i % 6)) + rng.normal(.00023, .006, len(business))
+        noise = parallel_rng if id in PARALLEL_TICKERS else rng
+        moves = common_moves * (.35 + .1 * (i % 6)) + noise.normal(.00023, .006, len(business))
         values = (78 + i * 7) * np.exp(np.cumsum(moves))
         market[id] = tuple(PriceBar(day, stamp, value * .998, value * 1.015, value * .986, value, value,
                                     int(5_000_000 + 350_000 * (j % 8)))
@@ -109,6 +111,8 @@ def build_fixture_inputs(as_of: date) -> MetricsInputs:
         market[id] = tuple(PriceBar(day, stamp, v, v * 1.02, v * .97, v, v, None)
                            for day, v in zip(dates, values))
     market["XLRE"] = market["XLRE"][:-1]
+    # One late bank close exercises the same-session credit vote and freshness badge.
+    market["KRE"] = market["KRE"][:-1]
 
     auctions = tuple(Auction(f"演练{i:06}", "Note" if i % 7 else "Bill", "5-Year" if i % 7 else "13-Week",
                              day, day + timedelta(days=i % 3), day - timedelta(days=6),

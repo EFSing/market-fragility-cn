@@ -15,9 +15,11 @@ AI_TICKERS = (
     "PWR", "CEG", "TSM", "ANET", "DELL", "SMCI", "KLAC", "AMAT", "LRCX",
 )
 SECTOR_ETFS = ("XLK", "XLF", "XLV", "XLY", "XLP", "XLE", "XLI", "XLB", "XLU", "XLRE", "XLC")
+PARALLEL_TICKERS = ("HYG", "LQD", "IEI", "BIZD", "BKLN", "KBE", "KRE", "DLR", "EQIX")
 DAILY_TICKERS = (*AI_TICKERS, "SMH", "SOXX", "SPY", "QQQ", "RSP", "IWM", "GLD", "USO", *SECTOR_ETFS,
-                 "^VIX", "^VIX3M")
+                 "^VIX", "^VIX3M", *PARALLEL_TICKERS)
 OPTION_TICKERS = ("SPY", "QQQ")
+PRICE_TICKERS = (*WEEKLY_TICKERS, *DAILY_TICKERS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,7 +148,7 @@ class YahooSource:
         data = ()
         error = None
         try:
-            if ticker not in (*DAILY_TICKERS, *WEEKLY_TICKERS):
+            if ticker not in PRICE_TICKERS:
                 raise ValueError(f"未配置 Yahoo 行情代码 {ticker}")
             instrument = yf.Ticker(ticker)
             history = instrument.history(period=period, interval="1d", auto_adjust=False, timeout=10)
@@ -177,7 +179,7 @@ class YahooSource:
 
     def fetch_baskets(self, *, as_of: date | None = None, period: str | None = None):
         return {ticker: self.fetch_history(ticker, as_of=as_of, period=period)
-                for ticker in (*WEEKLY_TICKERS, *DAILY_TICKERS)}
+                for ticker in PRICE_TICKERS}
 
     def fetch_option_expirations(self, ticker: str):
         ticker = ticker.upper()

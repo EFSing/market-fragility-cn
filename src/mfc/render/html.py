@@ -33,6 +33,7 @@ _CHAIN_KEY_ZH = {
 _TENOR_ZH = {"UST2Y": "2 年美债", "UST5Y": "5 年美债", "UST10Y": "10 年美债"}
 _SECTION_META = {
     "overview": ("核心研判", "全局研判结论、五阶段传导链、资金压力指数与近期变化"),
+    "parallel-stress": ("并行监测", "从市场收盘价观察信用和 AI 基建融资压力，两组信号独立计数"),
     "backdrop": ("第一层", "慢变量宏观流动性背景与历史条件尾部收益"),
     "conditions": ("第二层", "美元融资压力三腿共振、准备金、回购、联储资产负债表、信用与利率"),
     "crowding": ("第三层", "CFTC 期货仓位拥挤度、标普集中度与 AI 龙头广度"),
@@ -40,7 +41,7 @@ _SECTION_META = {
     "liquidity-calendar": ("前瞻窗口", "未来 120 天附息国债结算、议息、缴税与季末节点"),
     "data-health": ("数据透明", "全量官方及公开数据采集源的在线状态、鲜度与缓存降级明细"),
 }
-_OVERVIEW_ORDER = ("key-takeaway", "fragility-chain", "fsi", "recent-changes")
+_OVERVIEW_ORDER = ("key-takeaway", "parallel-overview", "fragility-chain", "fsi", "recent-changes")
 _FUNDING_RATES = ("SOFR", "BGCR", "TGCRRATE", "OBFR", "EFFR")
 _FUNDING_VOLUMES = ("SOFRVOL", "BGCRVOL", "TGCRVOLUME", "OBFRVOL", "EFFRVOL")
 _BACKSTOP_IDS = ("RPONTSYD", "SWPT", "H41RESPPALGTRFNWW", "WLCFLPCL", "WLRRAFOIAL")
@@ -202,6 +203,18 @@ def _card_facts(card: Mapping) -> list[str]:
     cid = card.get("id", "")
     details = card.get("details") or {}
     facts: list[str] = []
+    if "active" in details and "symbols" in details:
+        if cid == "AI_CAPEX_VS_HYPERSCALER":
+            facts.append("等权基建篮子 " + "、".join(details["heavy_capex"]))
+            facts.append("等权大厂篮子 " + "、".join(details["hyperscalers"]))
+        elif cid != "AI_BREADTH_STRESS":
+            facts.append("观测标的 " + "、".join(details["symbols"]))
+        for key, label in (("change_20_pct", "20 日相对收益"), ("change_60_pct", "60 日相对收益"),
+                           ("above_50_pct", "站上 50 日线"), ("above_200_pct", "站上 200 日线"),
+                           ("KBE_drawdown_20_pct", "商业银行回撤"), ("KRE_drawdown_20_pct", "区域银行回撤")):
+            if _is_num(details.get(key)):
+                facts.append(f"{label} {details[key]:.1f}%")
+        facts.append(str(card.get("reason") or ""))
     if details.get("source") and cid == "vix_inversion":
         facts.append(f"期限结构来源：{details['source']}")
     if details.get("lagging_symbols"):
@@ -1518,8 +1531,38 @@ def _render_generic_module(module: Mapping, charts: Mapping) -> str:
     return _module_shell(module["id"], module["title_zh"], body, title_en=str(module.get("title_en") or ""))
 
 
+def _render_parallel_overview(module: Mapping) -> str:
+    links = []
+    for line in module["data"]["lines"]:
+        note = " · 部分待补验" if line.get("partial") else ""
+        links.append(
+            f'<a class="hero-kpi tone-{_tone(line["color"])}" href="#{_e(line["target"])}">'
+            f'<div class="hero-kpi-label">{_e(line["name_zh"])}</div><div class="hero-kpi-en">{_e(line["name_en"])}</div>'
+            f'<div class="hero-kpi-value">{_e(line["state_zh"])}</div>'
+            f'<div class="hero-kpi-foot">{_e(line["summary"])}{note}{_lag_badge(line)}</div></a>')
+    return _module_shell(module["id"], module["title_zh"], '<div class="hero-kpis">' + "".join(links) + "</div>",
+                         title_en=module["title_en"])
+
+
+def _render_parallel_track(module: Mapping, charts: Mapping) -> str:
+    body = '<div class="grid">' + "".join(_render_card(card) for card in module["cards"]) + "</div>"
+    anchors = module["data"]["effective_yields"]
+    if anchors:
+        readings = " · ".join(f'{_e(a["name_zh"])} {_e(a["display_value"])}（{_e(a["observation_date"] or "缺测")}）'
+                              + _lag_badge(a) for a in anchors)
+        body += (f'<p class="info-strip"><a href="#credit-effective-yields">企业绝对融资成本（FRED，通常 T+1）</a>'
+                 f'<br>{readings}</p>')
+    body += _render_charts_grid(module["chart_ids"], charts)
+    return _module_shell(module["id"], module["title_zh"], body, title_en=module["title_en"],
+                         subtitle="按同日可评估信号计数。0、1、2、3 项及以上依次对应四档压力，少于 3 项可评估时暂缓定档。")
+
+
 def _render_module(module: Mapping, charts: Mapping) -> str:
     mid = module.get("id", "")
+    if mid == "parallel-overview":
+        return _render_parallel_overview(module)
+    if module.get("section") == "parallel-stress":
+        return _render_parallel_track(module, charts)
     if mid == "key-takeaway":
         return _render_key_takeaway(module)
     if mid == "fragility-chain":

@@ -11,7 +11,7 @@ def test_guard_accepts_actual_dashboard_build(tmp_path, stamp):
     path = tmp_path / "dashboard.html"
     report = run_build(path, tmp_path / "data", fixture=True, save_state=False, as_of=stamp.date())
     validated = validate_html(path)
-    assert len(MODULE_IDS) == 21 and "dark-pool-dix" in MODULE_IDS
+    assert len(MODULE_IDS) == 24 and "dark-pool-dix" in MODULE_IDS
     assert validated.healthy_sources == sum(
         record.status.value in {"live", "cached"} for record in report.health.values()
     )

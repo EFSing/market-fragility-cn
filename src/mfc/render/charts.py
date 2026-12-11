@@ -223,6 +223,31 @@ def build_charts(metrics, inputs) -> dict[str, Chart]:
     def limit(days):
         return [(as_of - timedelta(days=days)).isoformat(), as_of.isoformat()]
 
+    for track, ratios in (
+        (metrics.corporate_private_credit, ("HYG_IEI", "HYG_LQD", "BIZD_SPY", "BKLN_IEI", "KBE_SPY", "KRE_SPY")),
+        (metrics.ai_capex_sensitivity, ("AI_CAPEX_VS_HYPERSCALER", "DC_REIT_SPY", "SMH_SPY_STRESS")),
+    ):
+        prefix = track.headline.id
+        labels = {"AI_CAPEX_VS_HYPERSCALER": "基建 / 大厂", "DC_REIT_SPY": "数据中心 / SPY",
+                  "SMH_SPY_STRESS": "SMH / SPY"}
+        lines = []
+        for index, key in enumerate(ratios):
+            series_ratio = track.history[key].dropna()
+            if not series_ratio.empty:
+                rebased = 100 * series_ratio / series_ratio.iloc[0]
+                lines.append(trace(labels.get(key, key.replace("_", "/")), rebased.tail(504).items(),
+                                   unit="点", color=PALETTE[index]))
+        add(prefix + "-relative", "相对强弱（各比值首个观测日 = 100）", lines, "点", range_=limit(365))
+        add(prefix + "-counts", "同日触发与可评估信号数",
+            [trace(label, track.history[key].tail(504).items(), unit="项", color=color)
+             for key, label, color in (("active_count", "已触发", WARN_ORANGE),
+                                       ("evaluable_count", "可评估", REF_SLATE))], "项", range_=limit(365))
+    breadth = metrics.ai_capex_sensitivity.history.tail(504)
+    add("ai-stress-breadth", "AI 篮子均线广度与深跌占比",
+        [trace(label, breadth[key].items(), unit="%", color=PALETTE[i])
+         for i, (key, label) in enumerate((("above_50_pct", "站上 50 日线"), ("above_200_pct", "站上 200 日线"),
+                                           ("AI_BREADTH_STRESS", "20 日跌幅 ≥10%")))], "%", range_=limit(365))
+
     anchor = series.get("IORB")
     add("fsi-history", "资金压力指数（FSI）历史曲线", [trace("资金压力指数", _pairs(metrics.fsi.history), unit="分", color=PALETTE[0])],
         "分", range_=limit(365), thresholds=((60, WARN_YELLOW), (80, WARN_ORANGE), (95, WARN_RED)), shapes=_bands())
