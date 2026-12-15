@@ -19,7 +19,8 @@ def main() -> int:
     parser.add_argument("--no-save-state", action="store_true", help="使用临时缓存副本，保留现有本地状态")
     parser.add_argument("--ai-summary-output", type=Path, help="写出脱敏后的 AI 总结 JSON")
     parser.add_argument("--snapshot-output", type=Path, help="写出脱敏后的每日研究快照 JSON")
-    parser.add_argument("--force-ai-summary", action="store_true", help="手动触发 AI 总结，允许在高峰时段调用")
+    parser.add_argument("--force-ai-summary", "--force-ai-refresh", action="store_true",
+                        help="手动触发一次 AI 总结，跳过时段与缓存复用限制")
     parser.add_argument("--no-ai-summary", action="store_true", help="暂停调用总结服务并复用已有缓存")
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):

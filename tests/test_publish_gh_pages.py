@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from mfc.ai_summary import build_ai_summary, to_public_ai_summary
+from mfc.ai_summary import V3_FIELDS, build_ai_summary, to_public_ai_summary
 from mfc.state_store import StateStore
 from scripts.publish_gh_pages import PublishError, main, publish_gh_pages
 from scripts.refresh_guard import GuardError
@@ -124,17 +124,32 @@ def test_publisher_rejects_invalid_page_and_dangerous_branch(publish_page, local
     assert _git(bare, "for-each-ref", "refs/heads") == ""
 
 
-def test_publisher_cli_dry_run_succeeds_without_network(publish_page, tmp_path, monkeypatch, capsys, public_summary):
+@pytest.mark.parametrize("version", (2, 3))
+def test_publisher_cli_dry_run_succeeds_without_network(publish_page, tmp_path, monkeypatch, capsys,
+                                                       public_summary, version):
     with monkeypatch.context() as cli:
         cli.chdir(tmp_path)
         summary = tmp_path / "ai-summary.json"
         public_summary["status"] = "cached"
+        if version == 2:
+            public_summary.update(schema_version=2, plain_takeaway=None, three_lines_brief=[], watchpoints=[])
         public_summary["sections"][1]["body"] += " 核对 risk-off 环境下的观测。"
         summary.write_text(json.dumps(public_summary), encoding="utf-8")
         assert main(["--html", str(publish_page()), "--dry-run", "--include-ai-summary", str(summary)]) == 0
         output = capsys.readouterr().out
         assert "干跑通过" in output and "ai-summary.json" in output
         assert main(["--html", str(tmp_path / "missing.html"), "--dry-run"]) != 0
+
+
+def test_publisher_accepts_original_v2_public_fields(tmp_path, public_summary):
+    from scripts.publish_gh_pages import _public_ai_summary
+
+    public_summary["schema_version"] = 2
+    for field in V3_FIELDS:
+        del public_summary[field]
+    summary = tmp_path / "ai-summary.json"
+    summary.write_text(json.dumps(public_summary), encoding="utf-8")
+    assert json.loads(_public_ai_summary(summary)) == public_summary
 
 
 @pytest.mark.parametrize("content,reason", [

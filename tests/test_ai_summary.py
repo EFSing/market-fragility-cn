@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from mfc.ai_summary import (BEIJING, PUBLIC_FIELDS, SECTION_IDS, SummarySettings, build_ai_summary,
+from mfc.ai_summary import (BEIJING, BRIEF_IDS, PUBLIC_FIELDS, SECTION_IDS, V3_FIELDS, SummarySettings, build_ai_summary,
                             build_summary_snapshot, contains_private_text, decide_refresh, is_off_peak_beijing,
                             parse_summary_content, snapshot_notice, summary_counts, summary_snapshot_hash,
                             to_public_ai_summary, valid_public_ai_summary)
@@ -17,7 +17,7 @@ from mfc.state_store import StateStore
 from mfc.view_model import build_view_model
 
 KEY = "test-summary-credential"
-REPORT = {
+V2_REPORT = {
     "tone": "orange", "regime_label": "转谨慎", "regime_tilt": "维持转谨慎，向中性边界靠近",
     "verdict_tag": "局部偏紧", "stance_zh": "留足风险预算，重点关注国债结算窗口的杠杆暴露。",
     "headline": "市场资金面局部偏紧，暗池买盘仍有承接，接下来观察融资成本会不会连续抬升，以及压力是否传到信用市场。",
@@ -35,6 +35,22 @@ REPORT = {
     "downgrade_conditions": ["隔夜融资价差连续三天低于 +3bp。", "暗池买入指数连续三日高于 45%。"],
     "upgrade_conditions": ["隔夜融资价差连续三天达到 +5bp。", "投资级信用利差升穿 100bp。"],
     "data_caveats": "信用与期权敞口可能来自较早观测时点，待官方更新补验。",
+}
+REPORT = {
+    **V2_REPORT,
+    "plain_takeaway": "市场仍有点紧，隔夜借钱贵了一些，压力主要出在银行短期资金面，企业信用暂时还稳得住。",
+    "three_lines_brief": [
+        {"id": "funding", "label": "美元资金面", "tone": "orange", "status_short": "局部偏紧",
+         "one_liner": "银行隔夜借钱变贵了，仍要观察资金压力是否进一步扩散。", "key_metric": "SOFR-IORB +3bp"},
+        {"id": "credit", "label": "企业与非银信用", "tone": "yellow", "status_short": "等候补验",
+         "one_liner": "低评级企业的借钱成本仍偏高，暂未见到明显的信用扩散。", "key_metric": "HY 380bp"},
+        {"id": "ai_equity", "label": "AI 与股市传导", "tone": "green", "status_short": "仍有承接",
+         "one_liner": "股市仍有买盘托底，算力公司的相对表现还要继续观察。", "key_metric": "DIX 44%"},
+    ],
+    "watchpoints": [
+        {"direction": "up", "label": "升档红线", "text": "隔夜借钱比准备金利率多付的价钱，距下一档还有两个基点。"},
+        {"direction": "watch", "label": "关键补验", "text": "高收益债利差距离警戒线还有二十个基点，等最新官方读数核验。"},
+    ],
 }
 
 
@@ -165,8 +181,11 @@ def test_parallel_snapshot_and_prompt_keep_signals_and_official_yields_dated(das
     for key in ("BAMLC0A0CMEY", "BAMLH0A0HYM2EY", "BAMLH0A3HYCEY"):
         anchor = snapshot["credit_and_rates_always"][key]
         assert anchor["observation_date"] and "lagging_market_close" in anchor
-    for text in ("美元体系流动性", "高利率下的企业/非银信用收紧", "AI 算力基建融资与盈利分化",
-                 "corporate_private_credit", "ai_capex_sensitivity", "待补验"):
+    for text in ("首屏 10 秒说人话 + 折叠区留完整专业依据", "严禁念指标流水账",
+                 "funding 美元资金面 / credit 企业与非银信用 / ai_equity AI 与股市传导",
+                 "绝不能把「企业与非银信用压力」或「AI 基建融资敏感代理」的触发数计入或等同于",
+                 "不能据此断言违约或实际融资缺口", "必须如实标明待补验",
+                 "仅输出一个合法的纯 JSON 对象", "严禁输出任何敏感凭据、私有路径"):
         assert text in SYSTEM_PROMPT
 
 
@@ -337,9 +356,11 @@ def test_request_model_compatibility_and_only_public_content(model, model_name, 
     else:
         assert request["json"]["temperature"] == .3
     public = to_public_ai_summary(record)
-    assert set(public) == set(PUBLIC_FIELDS) and public["status"] == "ready" and public["schema_version"] == 2
+    assert set(public) == set(PUBLIC_FIELDS) and public["status"] == "ready" and public["schema_version"] == 3
     assert public["trigger"] == "manual" and not public["off_peak"]
     assert public["headline"] == headline
+    assert valid_public_ai_summary(public)
+    assert {key: public[key] for key in V3_FIELDS} == {key: REPORT[key] for key in V3_FIELDS}
     assert store.read("ai-summary") == record and len(record["snapshot_hash"]) == 64
     for serialized in (json.dumps(public), store.path("ai-summary").read_text(encoding="utf-8")):
         assert all(private not in serialized for private in (KEY, "reasoning_content", "private analysis"))
@@ -373,7 +394,8 @@ def test_cached_report_keeps_original_snapshot_and_compares_only_displayed_count
 def test_parser_extracts_fenced_object_and_rejects_wrong_schema():
     encoded = json.dumps(REPORT, ensure_ascii=False)
     assert parse_summary_content(f"```json\n{encoded}\n```\n") == REPORT
-    for invalid in (None, "arbitrary text", "{ invalid JSON }", json.dumps({**REPORT, "tone": "blue"}),
+    for invalid in (None, "arbitrary text", "{ invalid JSON }", json.dumps(V2_REPORT),
+                    json.dumps({**REPORT, "tone": "blue"}),
                     json.dumps({**REPORT, "headline": "太短"}), json.dumps({**REPORT, "extra": "field"})):
         with pytest.raises(ValueError):
             parse_summary_content(invalid)
@@ -407,7 +429,7 @@ def test_private_detection_matches_credentials_and_header_keys():
 def test_parser_accepts_new_length_bounds_and_strips_whitespace(tag, headline, tilt, stance, title, body,
                                                                condition, caveat, count):
     report = {
-        "tone": "yellow", "regime_label": "中性", "regime_tilt": "稳" * tilt,
+        **REPORT, "tone": "yellow", "regime_label": "观察", "regime_tilt": "稳" * tilt,
         "verdict_tag": "偏" * tag, "headline": "紧" * headline, "stance_zh": "险" * stance,
         "sections": [{"id": id, "title": "节" * title, "body": "文" * body} for id in SECTION_IDS],
         "downgrade_conditions": ["松" * condition] * count, "upgrade_conditions": ["紧" * condition] * count,
@@ -439,6 +461,86 @@ def test_parser_accepts_new_length_bounds_and_strips_whitespace(tag, headline, t
 def test_parser_rejects_reports_outside_defensive_bounds(key, invalid):
     with pytest.raises(ValueError, match="长度无效"):
         parse_summary_content(json.dumps({**REPORT, key: invalid}, ensure_ascii=False))
+
+
+@pytest.mark.parametrize("lengths", [(20, 2, 2, 10, 2, 1, 2, 8), (220, 16, 12, 120, 48, 4, 16, 160)])
+def test_v3_accepts_all_new_trimmed_length_boundaries(lengths):
+    plain, label, status, conclusion, metric, points, point_label, point_text = lengths
+    report = {
+        **REPORT, "regime_label": "正常",
+        "plain_takeaway": "白" * plain,
+        "three_lines_brief": [
+            {"id": id, "label": "线" * label, "tone": "green", "status_short": "稳" * status,
+             "one_liner": "述" * conclusion, "key_metric": "值" * metric}
+            for id in BRIEF_IDS
+        ],
+        "watchpoints": [{"direction": "down", "label": "盯" * point_label, "text": "看" * point_text}] * points,
+    }
+    padded = deepcopy(report)
+    padded["plain_takeaway"] = f"  {padded['plain_takeaway']}\n"
+    for key in ("three_lines_brief", "watchpoints"):
+        for item in padded[key]:
+            item.update({field: f"  {value}\n" for field, value in item.items()})
+    assert parse_summary_content(json.dumps(padded, ensure_ascii=False)) == report
+
+
+@pytest.mark.parametrize("field", V3_FIELDS)
+def test_v3_requires_each_new_field(field):
+    report = {key: value for key, value in REPORT.items() if key != field}
+    with pytest.raises(ValueError, match="长度无效"):
+        parse_summary_content(json.dumps(report, ensure_ascii=False))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("plain_takeaway", None), ("plain_takeaway", "短" * 19), ("plain_takeaway", "长" * 221),
+    ("three_lines_brief", REPORT["three_lines_brief"][:2]),
+    ("three_lines_brief", list(reversed(REPORT["three_lines_brief"]))),
+    ("watchpoints", []), ("watchpoints", [REPORT["watchpoints"][0]] * 5),
+])
+def test_v3_rejects_invalid_new_top_level_fields(field, value):
+    with pytest.raises(ValueError, match="长度无效"):
+        parse_summary_content(json.dumps({**REPORT, field: value}, ensure_ascii=False))
+
+
+@pytest.mark.parametrize("field,changes,removed", [
+    ("three_lines_brief", {"extra": "多余字段"}, None),
+    ("three_lines_brief", {}, "key_metric"),
+    ("three_lines_brief", {"id": "credit"}, None),
+    ("three_lines_brief", {"tone": "blue"}, None),
+    ("three_lines_brief", {"label": "长" * 17}, None),
+    ("three_lines_brief", {"status_short": "短"}, None),
+    ("three_lines_brief", {"one_liner": 123}, None),
+    ("three_lines_brief", {"key_metric": "长" * 49}, None),
+    ("watchpoints", {"extra": "多余字段"}, None),
+    ("watchpoints", {}, "text"),
+    ("watchpoints", {"direction": "sideways"}, None),
+    ("watchpoints", {"text": "短" * 7}, None),
+    ("watchpoints", {"text": "长" * 161}, None),
+    ("watchpoints", {"label": "长" * 17}, None),
+])
+def test_v3_rejects_invalid_nested_keys_and_values(field, changes, removed):
+    report = deepcopy(REPORT)
+    report[field][0].update(changes)
+    if removed is not None:
+        del report[field][0][removed]
+    with pytest.raises(ValueError, match="长度无效"):
+        parse_summary_content(json.dumps(report, ensure_ascii=False))
+
+
+@pytest.mark.parametrize("field,secret", [
+    ("plain_takeaway", KEY), ("plain_takeaway", r"D:\ChatGPT\local\secret.txt"),
+    ("three_lines_brief", "Bearer abc"), ("watchpoints", "/home/local/secret.txt"),
+])
+def test_parser_rejects_private_text_in_v3_fields(field, secret):
+    report = deepcopy(REPORT)
+    if field == "plain_takeaway":
+        report[field] += secret
+    elif field == "three_lines_brief":
+        report[field][0]["one_liner"] += secret
+    else:
+        report[field][0]["text"] += secret
+    with pytest.raises(ValueError, match="私有字段"):
+        parse_summary_content(json.dumps(report, ensure_ascii=False), api_key=KEY)
 
 
 @pytest.mark.parametrize("field", ("sections", "downgrade_conditions", "upgrade_conditions"))
@@ -510,6 +612,55 @@ def test_summary_settings_enforce_timeout_and_token_bounds(monkeypatch):
     assert (settings.timeout, settings.max_tokens) == (15, 32768)
 
 
+def test_v2_cache_survives_until_successful_refresh_in_same_slot(model, tmp_path, monkeypatch):
+    store = StateStore(tmp_path)
+    now = bj(7, "22:15")
+    v2 = {
+        **to_public_ai_summary(build_ai_summary(model, store, fixture=True, now=now)),
+        **previous(now, slot="2026-12-07:evening"), **V2_REPORT,
+        "schema_version": 2, "regime_label": "中性",
+        "snapshot_hash": summary_snapshot_hash(build_summary_snapshot(model)),
+    }
+    for field in (*V3_FIELDS, "snapshot_counts", "snapshot_at_beijing"):
+        del v2[field]
+    store.write("ai-summary", v2)
+    stored_bytes = store.path("ai-summary").read_bytes()
+    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: pytest.fail("跳过路径不应调用 API"))
+    no_key = build_ai_summary(model, store, force=True, now=now)
+    assert no_key["status"] == "cached" and no_key["schema_version"] == 2
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
+    for skipped in (bj(8, "09:05"), bj(7, "20:00")):
+        cache = to_public_ai_summary(build_ai_summary(model, store, now=skipped))
+        assert valid_public_ai_summary(cache)
+        assert cache["status"] == "cached" and cache["schema_version"] == 2
+        assert {field: cache[field] for field in V2_REPORT} == {field: v2[field] for field in V2_REPORT}
+        assert {field: cache[field] for field in V3_FIELDS} == {
+            "plain_takeaway": None, "three_lines_brief": [], "watchpoints": [],
+        }
+
+    seen = []
+
+    def post(url, **kwargs):
+        seen.append(json.loads(kwargs["json"]["messages"][-1]["content"]))
+        if len(seen) == 1:
+            raise requests.Timeout()
+        return response()
+
+    monkeypatch.setattr(requests, "post", post)
+    failed = build_ai_summary(model, store, now=now + timedelta(minutes=1))
+    assert failed["status"] == "cached" and failed["schema_version"] == 2
+    assert store.path("ai-summary").read_bytes() == stored_bytes
+    upgraded = build_ai_summary(model, store, now=now + timedelta(minutes=2))
+    assert upgraded["status"] == "ready" and upgraded["schema_version"] == 3
+    assert upgraded["trigger"] == "evening_window"
+    assert upgraded["slot_key"] == v2["slot_key"] and upgraded["snapshot_hash"] == v2["snapshot_hash"]
+    assert len(seen) == 2 and all(call["previous_report"]["regime_label"] == "中性" for call in seen)
+    assert store.read("ai-summary") == upgraded
+    repeated = build_ai_summary(model, store, now=now + timedelta(minutes=3))
+    assert repeated["status"] == "cached" and repeated["schema_version"] == 3 and len(seen) == 2
+
+
 def test_schema_v1_cache_bootstraps_during_off_peak_outside_scheduled_slots(model, tmp_path, monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
     requests_seen = []
@@ -528,7 +679,7 @@ def test_schema_v1_cache_bootstraps_during_off_peak_outside_scheduled_slots(mode
     assert valid_public_ai_summary(to_public_ai_summary(placeholder))
     assert store.read("ai-summary") == old and not requests_seen
     fresh = build_ai_summary(model, store, now=bj(7, "18:00"))
-    assert fresh["schema_version"] == 2 and fresh["status"] == "ready"
+    assert fresh["schema_version"] == 3 and fresh["status"] == "ready"
     assert fresh["trigger"] == "bootstrap"
     assert requests_seen[0]["previous_report"] is None
     assert store.read("ai-summary") == fresh
@@ -595,7 +746,7 @@ def test_no_key_disabled_unchanged_and_fixture_paths_do_not_call_api(model, tmp_
     sample = build_ai_summary(model, store, now=now, fixture=True, force=True)
     assert sample["model"] == "deepseek-reasoner（演练样例）" and sample["status"] == "ready"
     assert valid_public_ai_summary(to_public_ai_summary(sample))
-    assert all(180 <= len(section["body"]) <= 340 for section in sample["sections"])
+    assert all(120 <= len(section["body"]) <= 260 for section in sample["sections"])
     assert not store.path("ai-summary").exists()
     store.write("ai-summary", {**sample, **previous(now), "snapshot_hash": summary_snapshot_hash(build_summary_snapshot(model))})
     assert build_ai_summary(model, store, now=now, enabled=False)["status"] == "cached"
