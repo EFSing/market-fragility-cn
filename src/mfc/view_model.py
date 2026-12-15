@@ -11,7 +11,7 @@ import numpy as np
 
 from .content.explainers import (
     SIGNAL_STATES, STAGE_STATES, WHAT_TO_WATCH, explain_metric, explain_stage,
-    format_value, key_takeaway, state_label, takeaway_context,
+    explain_yield_curve_card, format_value, key_takeaway, state_label, takeaway_context,
 )
 from .freshness import market_lag_days
 from .metrics._inputs import indicator
@@ -333,9 +333,15 @@ def build_view_model(
                       "lag_calendar_days": headline["lag_calendar_days"], "partial": bool(counts["missing"])})
     module("parallel-overview", "overview", "三线并行风险总览", "Risk Overview", lines=lines)
     rate_order = (*RATE_IDS, "DGS10_VOL", "DGS2_VOL")
-    module("rates", "conditions", "利率与期限溢价", "Rates & Term Premium",
-           tuple(metrics.rates.indicators[id] for id in rate_order),
-           ("rate-curve", "rate-spreads", "real-inflation", "rate-volatility", "dollar-index", "bank-holdings"))
+    rates_mod = module("rates", "conditions", "利率与期限溢价", "Rates & Term Premium",
+                       tuple(metrics.rates.indicators[id] for id in rate_order),
+                       ("rate-curve", "rate-spreads", "real-inflation", "rate-volatility", "dollar-index", "bank-holdings"))
+    for card in rates_mod["cards"]:
+        if card["id"] == "T10Y2Y":
+            card["explanation"]["current"] = explain_yield_curve_card(
+                metrics.yield_curve_alert, card["explanation"]["current"],
+            )
+            break
     module("cftc-positioning", "crowding", "期货净仓与美债基差代理", "CFTC Positioning & Basis-Trade Proxy",
            (metrics.basis, *_positions(metrics)), ("cftc-heat", "basis-history"))
     concentration = metrics.spy_concentration
@@ -393,6 +399,7 @@ def build_view_model(
             for id, name_zh, name_en, tag, desc in SECTIONS
         ),
         "modules": modules, "charts": charts,
+        "yield_curve_alert": metrics.yield_curve_alert,
         "chart_interactions": {"funding_charts": FUNDING_CHARTS, "funding_ranges": date_ranges(metrics_day)},
         "health": _health_table(health, close),
     }

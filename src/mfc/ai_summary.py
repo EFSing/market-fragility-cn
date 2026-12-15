@@ -87,7 +87,8 @@ SYSTEM_PROMPT = """你是服务于个人量化投资者的资深买方宏观与�
 1. 所有判断、读数、日期与前期对比必须 100% 严格来自输入 JSON，严禁编造任何未出现的数字、事件或新闻。
 2. 严守三线独立架构：绝不能把「企业与非银信用压力」或「AI 基建融资敏感代理」的触发数计入或等同于原「五阶段美元系统流动性传导链」的阶段数。
 3. 明确区分代理信号与官方确认：AI 基建敏感代理属于市场相对价格信号，不能据此断言违约或实际融资缺口；官方信用利差/利率若滞后于收盘基准日，必须如实标明待补验。
-4. 严禁输出任何敏感凭据、私有路径、免责声明套话或非简体中文大段文字。
+4. 正确定位收益率曲线慢变量背景：输入快照中的 yield_curve_2y10y（2Y-10Y 期限利差）仅属宏观周期背景提醒，不计入 FSI、LPI 或五阶段传导链计数；仅当处于倒挂中、贴近倒挂或刚解倒挂观察期时，可在白话结论（plain_takeaway）或核心观察点（watchpoints）中顺带点出曲线背景与解倒挂滞后风险，正常正斜率期间保持克制、不喧宾夺主。
+5. 严禁输出任何敏感凭据、私有路径、免责声明套话或非简体中文大段文字。
 
 三、输出格式
 仅输出一个合法的纯 JSON 对象（不要使用 Markdown 代码块，不要附加任何前缀或后缀解释），必须且只能包含以下键：
@@ -388,6 +389,12 @@ def build_summary_snapshot(view_model: dict) -> dict:
                                       for card in cards("funding-pressure")[1:]]},
         "funding_detail": _funding_detail(charts, by_id, data("funding-pressure"), as_of),
         "credit_and_rates_always": _credit_and_rates(charts, by_id),
+        "yield_curve_2y10y": {
+            **_pick(view_model.get("yield_curve_alert", {}), "status", "status_label_zh", "spread_bp", "as_of",
+                    "consecutive_inverted_days", "days_since_uninversion", "last_inversion_duration_days",
+                    "t10y3m_bp", "t10y3m_inverted"),
+            "counts_toward_scores": False,
+        },
         "dark_pool": {
             "DIX": {**_reading(dix, "percentile"), **_pick(dix.get("details", {}), "ma_5", "regime_zh")},
             "SM_GEX": {**_reading(sm_gex), **_pick(sm_gex.get("details", {}), "negative_regime")},

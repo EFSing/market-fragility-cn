@@ -158,6 +158,47 @@ def _dark_pool_chart(history, as_of):
     return chart
 
 
+def _rate_spreads_chart(lines, range_):
+    start_day = range_[0] if range_ else None
+    window_ys = [
+        yv
+        for line in lines
+        for xv, yv in zip(line.get("x") or (), line.get("y") or ())
+        if isinstance(yv, (int, float)) and isfinite(yv) and (not start_day or str(xv) >= start_day)
+    ]
+    if not window_ys:
+        window_ys = [
+            yv for line in lines for yv in (line.get("y") or ())
+            if isinstance(yv, (int, float)) and isfinite(yv)
+        ]
+    min_y = min(window_ys) if window_ys else None
+    shapes = []
+    if min_y is not None and min_y < 0:
+        band_bottom = round(min(min_y * 1.12, min_y - 5.0), 2)
+        shapes.append({
+            "type": "rect", "xref": "paper", "x0": 0, "x1": 1,
+            "y0": band_bottom, "y1": 0, "layer": "below",
+            "line": {"width": 0}, "fillcolor": "rgba(220,38,38,0.06)",
+        })
+    shapes.append({
+        "type": "line", "xref": "paper", "x0": 0, "x1": 1, "y0": 0, "y1": 0,
+        "line": {"dash": "dash", "width": 1.6, "color": WARN_ORANGE},
+    })
+    chart = _chart(
+        "rate-spreads", "期限利差与十年期限溢价（Term Spreads & ACM TP10）",
+        lines, "基点", range_=range_, shapes=shapes,
+    )
+    chart.layout["yaxis"]["zeroline"] = False
+    chart.layout["yaxis"]["rangemode"] = "tozero"
+    chart.layout["annotations"].append({
+        "x": 0.01, "xref": "paper", "y": 0, "text": "0 bp 倒挂线",
+        "showarrow": False, "xanchor": "left", "yanchor": "bottom",
+        "bgcolor": "rgba(255,255,255,0.88)", "borderpad": 2,
+        "font": {"color": WARN_ORANGE, "size": 10},
+    })
+    return chart
+
+
 def _bands():
     return [{"type": "rect", "xref": "paper", "x0": 0, "x1": 1, "y0": low, "y1": top, "layer": "below",
              "line": {"width": 0}, "fillcolor": color}
@@ -302,8 +343,10 @@ def build_charts(metrics, inputs) -> dict[str, Chart]:
         raw(EFFECTIVE_YIELDS, EFFECTIVE_YIELDS.values()), "%", range_=limit(365))
     add("rate-curve", "美债不同期限恒定收益率（UST Curve）", raw(("DGS2", "DGS5", "DGS10", "DGS30"),
         ("两年期", "五年期", "十年期", "三十年期")), "%", range_=limit(365))
-    add("rate-spreads", "期限利差与十年期限溢价（Term Spreads & ACM TP10）", raw(("T10Y2Y", "T10Y3M", "THREEFYTP10"),
-        ("十年减两年", "十年减三个月", "十年期限溢价")), "基点", range_=limit(365))
+    charts["rate-spreads"] = _rate_spreads_chart(
+        raw(("T10Y2Y", "T10Y3M", "THREEFYTP10"), ("十年减两年", "十年减三个月", "十年期限溢价")),
+        limit(365),
+    )
     add("real-inflation", "十年实际利率与盈亏平衡通胀（TIPS Real Yield & Breakeven）", raw(("DFII10", "T10YIE"), ("十年实际利率", "十年盈亏平衡通胀率")),
         "%", range_=limit(365))
     vol_lines = []

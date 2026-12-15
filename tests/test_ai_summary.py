@@ -763,3 +763,16 @@ def test_no_save_state_returns_report_without_writing_cache(model, tmp_path, mon
     report = build_ai_summary(model, store, now=bj(7, "18:00"), save_state=False)
     assert report["status"] == "ready"
     assert not store.path("ai-summary").exists()
+
+
+def test_system_prompt_documents_yield_curve_slow_variable_boundary_without_schema_change():
+    from mfc.ai_summary import LEGACY_REPORT_FIELDS, REPORT_FIELDS, SCHEMA_VERSION, SYSTEM_PROMPT
+
+    assert SCHEMA_VERSION == 3
+    assert V3_FIELDS == ("plain_takeaway", "three_lines_brief", "watchpoints")
+    assert REPORT_FIELDS == (*LEGACY_REPORT_FIELDS, *V3_FIELDS)
+    assert "yield_curve_2y10y" in SYSTEM_PROMPT
+    assert "不计入" in SYSTEM_PROMPT and "FSI" in SYSTEM_PROMPT and "LPI" in SYSTEM_PROMPT
+    assert "倒挂中" in SYSTEM_PROMPT and "贴近倒挂" in SYSTEM_PROMPT and "刚解倒挂观察期" in SYSTEM_PROMPT
+    assert "正斜率" in SYSTEM_PROMPT
+
