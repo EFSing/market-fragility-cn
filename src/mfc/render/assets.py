@@ -1635,6 +1635,11 @@ main { padding-bottom: 56px; }
   color: #b45309;
   border-color: #fde68a;
 }
+.micro-tag.is-orange {
+  background: #fff7ed;
+  color: #c2410c;
+  border-color: #fed7aa;
+}
 .micro-tag.is-hard {
   background: #fef2f2;
   color: #b91c1c;
@@ -1774,6 +1779,216 @@ main { padding-bottom: 56px; }
 .ai-summary-panel .snapshot-notice {
   margin: 0 0 12px;
   line-height: 1.6;
+}
+
+/* 2Y-10Y 收益率曲线三层联动：总览条件提醒横幅 & L1 背景监测条/轻卡 */
+.yc-overview-banner {
+  margin-top: 14px;
+  padding: 11px 16px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, var(--tone-bg, #fff7ed) 0%, #ffffff 78%);
+  border: 1px solid var(--tone-border, var(--border));
+  border-left: 4px solid var(--tone-bar, #f97316);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+}
+.yc-banner-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+  flex: 1 1 320px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--text-body);
+}
+.yc-banner-title {
+  font-weight: 750;
+  color: var(--text);
+  white-space: nowrap;
+}
+.yc-banner-num {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--tone, var(--text));
+  white-space: nowrap;
+}
+.yc-banner-summary {
+  color: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.yc-banner-confirm {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--tone-border, var(--border));
+  color: var(--text-body);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+.yc-backdrop {
+  margin-top: 16px;
+  border-radius: var(--radius-md);
+  min-width: 0;
+  box-shadow: var(--shadow-sm);
+}
+.yc-backdrop.is-calm {
+  padding: 12px 16px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-left: 3px solid #94a3b8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.yc-backdrop.is-alert {
+  padding: 14px 18px 15px;
+  background: linear-gradient(135deg, var(--tone-bg, #fff7ed) 0%, #ffffff 74%);
+  border: 1px solid var(--tone-border, var(--border));
+  border-left: 4px solid var(--tone-bar, #f97316);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.yc-backdrop-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 360px;
+}
+.yc-backdrop-top,
+.yc-backdrop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+}
+.yc-backdrop.is-calm .yc-backdrop-top {
+  justify-content: flex-start;
+  gap: 6px 10px;
+}
+.yc-title-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.yc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone-bar, #94a3b8);
+  box-shadow: 0 0 0 2.5px var(--tone-bg, #f1f5f9);
+  align-self: center;
+  flex-shrink: 0;
+}
+.yc-title {
+  font-size: 0.9rem;
+  font-weight: 750;
+  color: var(--text);
+  line-height: 1.35;
+}
+.yc-en {
+  font-size: 0.74rem;
+  font-weight: 550;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+.yc-inline-chips,
+.yc-facts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.yc-metric-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.79rem;
+  font-weight: 750;
+}
+.yc-fact-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--border);
+  color: var(--text-body);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.45;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.yc-backdrop.is-alert .yc-fact-chip {
+  border-color: var(--tone-border, var(--border));
+}
+.yc-fact-chip.is-primary {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--tone, var(--text));
+  background: var(--surface);
+}
+.yc-asof {
+  font-size: 0.74rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.yc-detail {
+  font-size: 0.82rem;
+  line-height: 1.58;
+  color: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.yc-jump-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.yc-jump-link:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.yc-overview-banner .yc-jump-link,
+.yc-backdrop.is-alert .yc-jump-link {
+  border-color: var(--tone-border, var(--border));
+  color: var(--tone, var(--accent));
+}
+.yc-overview-banner .yc-jump-link:hover,
+.yc-backdrop.is-alert .yc-jump-link:hover {
+  background: var(--tone-bg, var(--accent-soft));
 }
 
 /* 五阶段脆弱性传导链步骤卡 */
@@ -2992,6 +3207,43 @@ footer strong { color: var(--text-body); }
   .inspector-controls { justify-content: flex-end; }
   .zone-en { font-size: 0.78rem; }
   .module-en { font-size: 0.74rem; }
+  .yc-overview-banner {
+    padding: 10px 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .yc-banner-main {
+    flex: 1 1 auto;
+    font-size: 0.8rem;
+    gap: 5px 7px;
+  }
+  .yc-backdrop.is-calm {
+    padding: 11px 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .yc-backdrop.is-alert {
+    padding: 12px 13px;
+    gap: 8px;
+  }
+  .yc-backdrop-main {
+    flex: 1 1 auto;
+  }
+  .yc-backdrop-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+  .yc-title { font-size: 0.86rem; }
+  .yc-en { font-size: 0.7rem; }
+  .yc-detail { font-size: 0.79rem; }
+  .yc-jump-link {
+    align-self: flex-start;
+    font-size: 0.75rem;
+    padding: 4px 10px;
+  }
   .toolbar { gap: 8px; }
   .segmented button { padding: 4px 9px; font-size: 0.76rem; }
 
@@ -4391,6 +4643,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!targetId || !document.getElementById(targetId)) return;
       ev.preventDefault();
       closeToc();
+      scrollToTargetId(targetId);
+    });
+  }
+  for (const jumpLink of document.querySelectorAll('a[data-smooth-jump][href^="#"]')) {
+    jumpLink.addEventListener('click', (ev) => {
+      const targetId = (jumpLink.getAttribute('href') || '').slice(1);
+      if (!targetId || !document.getElementById(targetId)) return;
+      ev.preventDefault();
       scrollToTargetId(targetId);
     });
   }

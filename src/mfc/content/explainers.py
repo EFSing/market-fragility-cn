@@ -62,6 +62,7 @@ WHAT_TO_WATCH = {
     "liquidity_calendar": "把近期发债结算、议息和缴税排在一起，找出事件密集的周。",
     "DGS2_VOL": "看两年期美债收益率最近一个月的实际波动是否偏大。",
     "DGS10_VOL": "看十年期美债收益率最近一个月的实际波动是否偏大。",
+    "T10Y2Y": "看十年与两年美债利差是否跌破零轴倒挂，以及解倒挂后的宏观滞后风险。",
     "WLCFLPCL": "看银行向美联储贴现窗口借了多少钱，判断需求是否升温。",
     "RPONTSYD": "看机构通过常备回购获得了多少短期资金，判断工具使用强度。",
     "SWPT": "看央行间美元互换的余额是否明显增加，观察境外融资需求。",
@@ -198,6 +199,37 @@ def _current(metric):
         return f"读数 {value}，未达到本项压力门槛。"
     rank = f"（历史第 {metric.percentile:.1f} 分位）" if metric.percentile is not None else ""
     return f"读数 {value}{rank}，达到{metric.state.label_zh}条件。"
+
+
+def explain_yield_curve_card(alert: dict | None, fallback_current: str) -> str:
+    if not isinstance(alert, dict) or not alert.get("status"):
+        return fallback_current
+    status = alert.get("status")
+    spread = alert.get("spread_bp")
+    confirm = str(alert.get("t10y3m_confirm_label_zh") or "").strip()
+    confirm_part = f"，{confirm}" if confirm else ""
+    if status == "unavailable":
+        if alert.get("is_stale"):
+            return "最新 2Y-10Y 利差已超过鲜度门槛，暂停曲线状态判断。"
+        return fallback_current
+    if spread is None or not isinstance(spread, (int, float)) or not isfinite(spread):
+        return fallback_current
+    spread_txt = f"{spread:+g} bp"
+    if status == "inverted":
+        days = int(alert.get("consecutive_inverted_days") or 0)
+        trough = alert.get("trough_bp")
+        trough_txt = f"（本轮最深 {trough:+g} bp）" if isinstance(trough, (int, float)) and isfinite(trough) else ""
+        return f"当前利差 {spread_txt}，已连续倒挂 {days} 个交易日{trough_txt}{confirm_part}；仅作宏观背景提醒，不计入评分。"
+    if status == "post_inversion_watch":
+        dur = int(alert.get("last_inversion_duration_days") or 0)
+        since = int(alert.get("days_since_uninversion") or 0)
+        return (f"当前利差 {spread_txt}，上轮倒挂 {dur} 个交易日、解倒挂已过 {since} 日{confirm_part}；"
+                "历史上衰退与下行压力常在牛陡阶段滞后显现。")
+    if status == "near_inversion":
+        near_bp = alert.get("near_threshold_bp")
+        near_txt = f"{near_bp:g} bp" if isinstance(near_bp, (int, float)) and isfinite(near_bp) else "15 bp"
+        return f"当前利差 {spread_txt}，距 0 bp 倒挂线不足 {near_txt}{confirm_part}，尚未倒挂但宜留意曲线走平。"
+    return f"当前利差 {spread_txt}，曲线保持正斜率{confirm_part}，仅作慢变量背景观察。"
 
 
 def explain_metric(metric: Indicator) -> tuple[str, str]:

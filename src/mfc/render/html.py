@@ -5,6 +5,7 @@ from math import isfinite
 from typing import Any, Mapping
 
 from mfc.ai_summary import snapshot_notice
+from mfc.content.explainers import explain_yield_curve_card
 
 from .assets import CSS, JS, PLOTLY_CDN_URL
 
@@ -491,7 +492,8 @@ def _initial_chart_readout(spec: Mapping) -> tuple[str, int, list[tuple[str, str
 
 def _render_card(
     card: Mapping, *, wide: bool = False, extra_class: str = "", display_override: str | None = None,
-    extra_tags: tuple[tuple[str, str], ...] = (), stale_override: bool = False,
+    extra_tags: tuple[tuple[str, str], ...] = (), extra_facts: tuple[str, ...] = (),
+    current_override: str | None = None, stale_override: bool = False,
     summary_style: bool = False,
 ) -> str:
     source_status = str(card.get("source_status") or "live")
@@ -505,10 +507,11 @@ def _render_card(
     if card.get("mixed_cadence"):
         tags_html.append('<span class="micro-tag is-warn">混频日度补充</span>')
     for label, cls in extra_tags:
-        tags_html.append(f'<span class="micro-tag {cls}">{_e(label)}</span>')
+        cls_attr = f"micro-tag {cls}".strip()
+        tags_html.append(f'<span class="{cls_attr}">{_e(label)}</span>')
     tags_html.append(f'<span class="badge">{_e(state_zh)}</span>')
 
-    facts = _card_facts(card)
+    facts = [*extra_facts, *_card_facts(card)]
     facts_html = (
         '<div class="card-facts">' + "".join(f"<span>{_e(item)}</span>" for item in facts) + "</div>"
         if facts else ""
@@ -539,7 +542,8 @@ def _render_card(
     )
 
     exp = card.get("explanation") or {}
-    explainer_html = _explainer_block(exp.get("what", ""), exp.get("current", ""), color)
+    current_txt = current_override if current_override is not None else exp.get("current", "")
+    explainer_html = _explainer_block(exp.get("what", ""), current_txt, color)
     classes = ["metric-card", f"tone-{color}"]
     if wide:
         classes.append("wide")
@@ -1187,7 +1191,220 @@ def _render_credit(module: Mapping, charts: Mapping) -> str:
                          subtitle="监测信用债利差分层扩张、短端商业票据压力及联储综合金融条件")
 
 
-def _render_rates(module: Mapping, charts: Mapping) -> str:
+def _yc_bp(value: Any) -> str:
+    if not _is_num(value):
+        return "—"
+    return _signed(value, " bp", 2)
+
+
+def _yc_anchor_href(alert: Mapping) -> str:
+    raw = str(alert.get("anchor_href") or "#rates").strip()
+    if raw.startswith("#") and len(raw) > 1 and all(ch.isalnum() or ch in "-_" for ch in raw[1:]):
+        return raw
+    return "#rates"
+
+
+def _yc_tag_spec(alert: Mapping) -> tuple[str, str] | None:
+    status = str(alert.get("status") or "").strip()
+    if not status or status == "unavailable":
+        return None
+    label = str(alert.get("status_label_zh") or "").strip()
+    tone = _tone(alert.get("tone"))
+    if status == "normal":
+        return (label or "正斜率正常", "is-accent")
+    if status == "near_inversion":
+        return (label or "贴近倒挂", "is-warn")
+    if status == "post_inversion_watch":
+        return (label or "刚解倒挂观察期", "is-orange")
+    if status == "inverted":
+        return (label or "倒挂中", "is-hard" if tone == "red" else "is-orange")
+    return None
+
+
+def _yc_card_facts(alert: Mapping) -> tuple[str, ...]:
+    status = str(alert.get("status") or "").strip()
+    if not status or status == "unavailable":
+        return ()
+    facts: list[str] = []
+    if status == "inverted":
+        days = int(alert.get("consecutive_inverted_days") or 0)
+        facts.append(f"已连续倒挂 {days} 个交易日")
+        if _is_num(alert.get("trough_bp")):
+            facts.append(f"本轮最低 {_yc_bp(alert['trough_bp'])}")
+    elif status == "post_inversion_watch":
+        since = alert.get("days_since_uninversion")
+        window = int(alert.get("post_inversion_window_days") or 60)
+        dur = int(alert.get("last_inversion_duration_days") or 0)
+        if _is_num(since):
+            facts.append(f"解倒挂已过 {int(since)}/{window} 个交易日")
+        if dur > 0:
+            facts.append(f"上轮倒挂 {dur} 个交易日")
+    elif status == "near_inversion":
+        near_bp = alert.get("near_threshold_bp")
+        near_txt = f"{float(near_bp):g}" if _is_num(near_bp) else "15"
+        facts.append(f"距 0 bp 倒挂线不足 {near_txt} bp")
+    confirm = str(alert.get("t10y3m_confirm_label_zh") or "").strip()
+    if confirm:
+        facts.append(confirm)
+    if _is_num(alert.get("dgs10_pct")) and _is_num(alert.get("dgs2_pct")):
+        facts.append(f"10Y {float(alert['dgs10_pct']):.2f}% / 2Y {float(alert['dgs2_pct']):.2f}%")
+    return tuple(facts)
+
+
+def _render_yield_curve_overview_banner(alert: Mapping | None) -> str:
+    if not isinstance(alert, Mapping) or not alert.get("show_overview_banner"):
+        return ""
+    status = str(alert.get("status") or "").strip()
+    if not status or status in {"normal", "unavailable"}:
+        return ""
+    tone = _tone(alert.get("tone"))
+    label = str(alert.get("status_label_zh") or "曲线提醒").strip()
+    spread_txt = _yc_bp(alert.get("spread_bp"))
+    confirm = str(alert.get("t10y3m_confirm_label_zh") or "").strip()
+    href = _yc_anchor_href(alert)
+
+    if status == "inverted":
+        days = int(alert.get("consecutive_inverted_days") or 0)
+        summary = f"已连续倒挂 {days} 个交易日"
+        if _is_num(alert.get("trough_bp")):
+            summary += f" · 本轮最低 {_yc_bp(alert['trough_bp'])}"
+    elif status == "post_inversion_watch":
+        since = int(alert.get("days_since_uninversion") or 0)
+        dur = int(alert.get("last_inversion_duration_days") or 0)
+        summary = f"解倒挂第 {since} 个交易日（上轮倒挂 {dur} 日，留意牛陡滞后风险）"
+    elif status == "near_inversion":
+        near_bp = alert.get("near_threshold_bp")
+        near_txt = f"{float(near_bp):g}" if _is_num(near_bp) else "15"
+        summary = f"距 0 bp 倒挂线不足 {near_txt} bp，尚未倒挂"
+    else:
+        summary = str(alert.get("detail_zh") or "").strip()
+
+    confirm_html = f'<span class="yc-banner-confirm">{_e(confirm)}</span>' if confirm else ""
+    return (
+        f'<aside class="yc-overview-banner tone-{tone}" id="yield-curve-overview-banner" '
+        f'data-yc-surface="overview" data-yc-status="{_e(status)}" role="note" '
+        'aria-label="2Y-10Y 收益率曲线宏观背景提醒">'
+        '<div class="yc-banner-main">'
+        f'<span class="badge tone-{tone}">{_e(label)}</span>'
+        '<span class="yc-banner-title">2Y-10Y 收益率曲线</span>'
+        f'<strong class="yc-banner-num tabular">{_e(spread_txt)}</strong>'
+        f'<span class="yc-banner-summary">{_e(summary)}</span>'
+        f'{confirm_html}'
+        '<span class="micro-tag">慢变量背景 · 不计分</span>'
+        '</div>'
+        f'<a class="yc-jump-link" href="{_e(href)}" data-smooth-jump>查看利率曲线 →</a>'
+        '</aside>'
+    )
+
+
+def _render_yield_curve_backdrop(alert: Mapping | None) -> str:
+    if not isinstance(alert, Mapping) or not alert.get("status"):
+        return ""
+    status = str(alert.get("status") or "unavailable").strip()
+    tone = _tone(alert.get("tone"))
+    label = str(alert.get("status_label_zh") or "数据不可用").strip()
+    is_alert = status in {"near_inversion", "post_inversion_watch", "inverted"}
+    is_stale = bool(alert.get("is_stale"))
+    href = _yc_anchor_href(alert)
+
+    spread_raw = alert.get("spread_bp")
+    if _is_num(spread_raw):
+        spread_txt = f"{_yc_bp(spread_raw)}（已过期）" if is_stale else _yc_bp(spread_raw)
+    else:
+        spread_txt = "—"
+
+    confirm = str(alert.get("t10y3m_confirm_label_zh") or "").strip()
+    t10y3m_bp = alert.get("t10y3m_bp")
+    if confirm and _is_num(t10y3m_bp):
+        confirm_full = f"{confirm}（{_yc_bp(t10y3m_bp)}）"
+    else:
+        confirm_full = confirm
+
+    detail = str(alert.get("detail_zh") or "").strip()
+    as_of = str(alert.get("as_of") or "").strip()
+
+    if not is_alert:
+        confirm_chip = f'<span class="yc-fact-chip">{_e(confirm_full)}</span>' if confirm_full else ""
+        as_of_chip = f'<span class="yc-asof tabular">观测日 {_e(as_of)}</span>' if as_of else ""
+        detail_html = f'<p class="yc-detail">{_e(detail)}</p>' if detail else ""
+        return (
+            f'<aside class="yc-backdrop is-calm tone-{tone}" id="yield-curve-backdrop" '
+            f'data-yc-surface="backdrop" data-yc-status="{_e(status)}" '
+            'aria-label="2Y-10Y 收益率曲线背景监测">'
+            '<div class="yc-backdrop-main">'
+            '<div class="yc-backdrop-top">'
+            '<span class="yc-title-wrap">'
+            '<span class="yc-dot" aria-hidden="true"></span>'
+            '<strong class="yc-title">2Y-10Y 收益率曲线背景监测</strong>'
+            '<span class="yc-en">2Y–10Y Yield Curve</span>'
+            '</span>'
+            '<span class="yc-inline-chips">'
+            f'<span class="yc-metric-pill tabular">{_e(spread_txt)}</span>'
+            f'<span class="badge tone-{tone}">{_e(label)}</span>'
+            f'{confirm_chip}'
+            f'{as_of_chip}'
+            '<span class="micro-tag">慢变量背景 · 不计分</span>'
+            '</span>'
+            '</div>'
+            f'{detail_html}'
+            '</div>'
+            f'<a class="yc-jump-link" href="{_e(href)}" data-smooth-jump>查看利率曲线 →</a>'
+            '</aside>'
+        )
+
+    fact_chips: list[str] = [f'<span class="yc-fact-chip is-primary tabular">2Y-10Y {_e(spread_txt)}</span>']
+    if status == "inverted":
+        days = int(alert.get("consecutive_inverted_days") or 0)
+        fact_chips.append(f'<span class="yc-fact-chip tabular">已连续倒挂 {days} 个交易日</span>')
+        if _is_num(alert.get("trough_bp")):
+            trough_d = str(alert.get("trough_date") or "").strip()
+            trough_suffix = f"（{trough_d}）" if trough_d else ""
+            fact_chips.append(f'<span class="yc-fact-chip tabular">本轮最低 {_e(_yc_bp(alert["trough_bp"]))}{_e(trough_suffix)}</span>')
+    elif status == "post_inversion_watch":
+        since = alert.get("days_since_uninversion")
+        window = int(alert.get("post_inversion_window_days") or 60)
+        dur = int(alert.get("last_inversion_duration_days") or 0)
+        if _is_num(since):
+            fact_chips.append(f'<span class="yc-fact-chip tabular">解倒挂已过 {int(since)} / {window} 个交易日</span>')
+        if dur > 0:
+            fact_chips.append(f'<span class="yc-fact-chip tabular">上轮倒挂 {dur} 个交易日</span>')
+        fact_chips.append('<span class="yc-fact-chip">历史牛陡滞后风险提示</span>')
+    elif status == "near_inversion":
+        near_bp = alert.get("near_threshold_bp")
+        near_txt = f"{float(near_bp):g}" if _is_num(near_bp) else "15"
+        fact_chips.append(f'<span class="yc-fact-chip tabular">距 0 bp 倒挂线不足 {near_txt} bp</span>')
+
+    if confirm_full:
+        fact_chips.append(f'<span class="yc-fact-chip">{_e(confirm_full)}</span>')
+    if _is_num(alert.get("dgs10_pct")) and _is_num(alert.get("dgs2_pct")):
+        fact_chips.append(
+            f'<span class="yc-fact-chip tabular">10Y {float(alert["dgs10_pct"]):.2f}% / 2Y {float(alert["dgs2_pct"]):.2f}%</span>'
+        )
+    if as_of:
+        fact_chips.append(f'<span class="yc-asof tabular">观测日 {_e(as_of)}</span>')
+
+    detail_html = f'<p class="yc-detail">{_e(detail)}</p>' if detail else ""
+    return (
+        f'<aside class="yc-backdrop is-alert tone-{tone}" id="yield-curve-backdrop" '
+        f'data-yc-surface="backdrop" data-yc-status="{_e(status)}" '
+        'aria-label="2Y-10Y 收益率曲线背景监测">'
+        '<div class="yc-backdrop-head">'
+        '<div class="yc-title-wrap">'
+        '<span class="yc-dot" aria-hidden="true"></span>'
+        '<strong class="yc-title">2Y-10Y 收益率曲线背景监测</strong>'
+        '<span class="yc-en">2Y–10Y Yield Curve</span>'
+        f'<span class="badge tone-{tone}">{_e(label)}</span>'
+        '<span class="micro-tag">慢变量背景 · 不计分</span>'
+        '</div>'
+        f'<a class="yc-jump-link" href="{_e(href)}" data-smooth-jump>查看利率曲线 →</a>'
+        '</div>'
+        f'<div class="yc-facts">{"".join(fact_chips)}</div>'
+        f'{detail_html}'
+        '</aside>'
+    )
+
+
+def _render_rates(module: Mapping, charts: Mapping, yield_curve_alert: Mapping | None = None) -> str:
     cards = list(module.get("cards") or ())
     ref_ids = {"DGS10_VOL", "DGS2_VOL", "DTWEXBGS", "TASACBW027SBOG"}
     primary = [c for c in cards if c.get("id") not in ref_ids]
@@ -1195,7 +1412,29 @@ def _render_rates(module: Mapping, charts: Mapping) -> str:
     parts = []
     if primary:
         parts.append('<h4 class="sub-group-title">美债曲线、实际利率与期限溢价</h4>')
-        parts.append('<div class="grid">' + "".join(_render_card(c) for c in primary) + "</div>")
+        rendered_primary = []
+        for c in primary:
+            extra_tags: tuple[tuple[str, str], ...] = ()
+            extra_facts: tuple[str, ...] = ()
+            current_override: str | None = None
+            if c.get("id") == "T10Y2Y" and isinstance(yield_curve_alert, Mapping) and yield_curve_alert.get("status"):
+                src_status = str(c.get("source_status") or "live")
+                if src_status not in {"stale", "unavailable"} and yield_curve_alert.get("status") != "unavailable":
+                    tag = _yc_tag_spec(yield_curve_alert)
+                    if tag:
+                        extra_tags = (tag,)
+                    extra_facts = _yc_card_facts(yield_curve_alert)
+                    current_override = explain_yield_curve_card(
+                        dict(yield_curve_alert), str((c.get("explanation") or {}).get("current") or ""),
+                    )
+                elif yield_curve_alert.get("status") == "unavailable" and yield_curve_alert.get("is_stale"):
+                    current_override = explain_yield_curve_card(
+                        dict(yield_curve_alert), str((c.get("explanation") or {}).get("current") or ""),
+                    )
+            rendered_primary.append(
+                _render_card(c, extra_tags=extra_tags, extra_facts=extra_facts, current_override=current_override)
+            )
+        parts.append('<div class="grid">' + "".join(rendered_primary) + "</div>")
     parts.append(_render_charts_grid(module.get("chart_ids") or (), charts))
     if secondary:
         parts.append('<h4 class="sub-group-title is-secondary">利率实现波动、广义美元与商行持债</h4>')
@@ -1861,7 +2100,7 @@ def _render_parallel_track(module: Mapping, charts: Mapping) -> str:
     )
 
 
-def _render_module(module: Mapping, charts: Mapping) -> str:
+def _render_module(module: Mapping, charts: Mapping, *, yield_curve_alert: Mapping | None = None) -> str:
     mid = module.get("id", "")
     if mid == "parallel-overview":
         return _render_parallel_overview(module)
@@ -1892,7 +2131,7 @@ def _render_module(module: Mapping, charts: Mapping) -> str:
     if mid == "credit":
         return _render_credit(module, charts)
     if mid == "rates":
-        return _render_rates(module, charts)
+        return _render_rates(module, charts, yield_curve_alert=yield_curve_alert)
     if mid == "cftc-positioning":
         return _render_cftc(module, charts)
     if mid == "spy-concentration":
@@ -2074,6 +2313,7 @@ def render_dashboard_html(view_model: Mapping) -> str:
     rendered_module_ids: set[str] = set()
     seen_sections: set[str] = set()
     report = view_model.get("ai_summary")
+    yield_curve_alert = view_model.get("yield_curve_alert")
 
     for sec in sections:
         sid = str(sec["id"])
@@ -2101,20 +2341,41 @@ def render_dashboard_html(view_model: Mapping) -> str:
 
         inner_parts: list[str] = []
         toc_items: list[tuple[str, str, bool]] = []
+        yc_banner_inserted = False
+        yc_backdrop_inserted = False
         for mid in declared_ids:
+            if sid == "overview" and mid == "key-takeaway" and not yc_banner_inserted:
+                banner_html = _render_yield_curve_overview_banner(yield_curve_alert)
+                if banner_html:
+                    inner_parts.append(banner_html)
+                yc_banner_inserted = True
             if mid == "ai-summary":
                 ai_html = _render_ai_summary(report, snapshot_notice(report, view_model))
                 if ai_html:
                     inner_parts.append(ai_html)
                     toc_items.append(("ai-summary", "AI 每日深度研报", False))
+                if sid == "overview" and not yc_banner_inserted:
+                    banner_html = _render_yield_curve_overview_banner(yield_curve_alert)
+                    if banner_html:
+                        inner_parts.append(banner_html)
+                    yc_banner_inserted = True
             elif mid == "data-health":
                 inner_parts.append(_render_health_section(health))
                 toc_items.append(("data-health", "数据采集源健康与鲜度表", False))
             elif mid in by_id and mid not in rendered_module_ids:
                 mod = by_id[mid]
                 rendered_module_ids.add(mid)
-                inner_parts.append(_render_module(mod, charts))
+                inner_parts.append(_render_module(mod, charts, yield_curve_alert=yield_curve_alert))
                 toc_items.append((mid, str(mod.get("title_zh") or mid), mid in _PARALLEL_TRACK_IDS))
+                if sid == "backdrop" and mid == "lpi" and not yc_backdrop_inserted:
+                    backdrop_html = _render_yield_curve_backdrop(yield_curve_alert)
+                    if backdrop_html:
+                        inner_parts.append(backdrop_html)
+                    yc_backdrop_inserted = True
+        if sid == "backdrop" and not yc_backdrop_inserted:
+            backdrop_html = _render_yield_curve_backdrop(yield_curve_alert)
+            if backdrop_html:
+                inner_parts.append(backdrop_html)
 
         inner = "".join(inner_parts)
         if inner:
@@ -2139,7 +2400,7 @@ def render_dashboard_html(view_model: Mapping) -> str:
     for sid, sec_mods in by_section.items():
         remaining_mods = [m for m in sec_mods if str(m.get("id")) not in rendered_module_ids]
         if sid not in seen_sections and remaining_mods:
-            inner = "".join(_render_module(m, charts) for m in remaining_mods)
+            inner = "".join(_render_module(m, charts, yield_curve_alert=yield_curve_alert) for m in remaining_mods)
             section_blocks.append(f'<section class="zone" id="{_e(sid)}" data-nav-section="{_e(sid)}" data-zone-title="{_e(sid)}">{inner}</section>')
             toc_groups.append((sid, "章节", sid, [(str(m["id"]), str(m.get("title_zh") or m["id"]), False) for m in remaining_mods]))
 

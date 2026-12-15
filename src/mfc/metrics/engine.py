@@ -23,6 +23,7 @@ from .lpi import LpiResult, TailReturnCell, compute_lpi, conditional_tail_return
 from .parallel_stress import StressTrack, parallel_stress
 from .stats import Indicator
 from .what_changed import DashSnapshot, RecentChanges, snapshot_from_chain, what_changed
+from .yield_curve import compute_yield_curve_alert
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +77,7 @@ class DashboardMetrics:
     ai_capex_sensitivity: StressTrack
     market_close_date: date | None = None
     market_close_symbol: str | None = None
+    yield_curve_alert: dict = field(default_factory=dict)
 
 
 def merge_market_series(inputs: MetricsInputs) -> dict[str, TimeSeries]:
@@ -134,4 +136,4 @@ def evaluate_dashboard(inputs: MetricsInputs, *, as_of: date, risk_free_rate: fl
     dark_pool = compute_dark_pool(inputs.dix_history, as_of=as_of, cached=inputs.dix_cached)
     return DashboardMetrics(as_of, fsi, lpi, tail, funding, locus, backstops, balance, credit, rates, positions,
                             basis, concentration, breadth, tape, gex, recovery, chain, calendar, recent, dark_pool,
-                            corporate, capex, close, symbol)
+                            corporate, capex, close, symbol, yield_curve_alert=compute_yield_curve_alert(series, as_of=as_of))

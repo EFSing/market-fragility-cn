@@ -756,3 +756,165 @@ def test_fragility_chain_desktop_detail_panel_and_mobile_fallback(fixture_build)
     xss_html = render_dashboard_html(mutated)
     assert "<img" not in xss_html and payload not in xss_html
 
+
+def test_yield_curve_three_layer_ui_normal_and_triggered_states(fixture_build, tmp_path):
+    from dataclasses import replace
+    from datetime import timedelta
+    from mfc.models import SeriesPoint, TimeSeries
+
+    # 1. 常态（fixture 默认 T10Y2Y 为正斜率正常）：总览零 DOM、L1 浅灰监测条、L2 T10Y2Y CONTEXT 卡片 + 正斜率微胶囊
+    normal_html = fixture_build.output.read_text(encoding="utf-8")
+    normal_soup = BeautifulSoup(normal_html, "html.parser")
+    assert fixture_build.view_model["yield_curve_alert"]["status"] == "normal"
+    assert fixture_build.view_model["yield_curve_alert"]["show_overview_banner"] is False
+    assert normal_soup.select_one("#yield-curve-overview-banner") is None
+    assert normal_soup.select_one('[data-yc-surface="overview"]') is None
+
+    backdrop = normal_soup.select_one("section.zone#backdrop > aside#yield-curve-backdrop")
+    assert backdrop is not None
+    assert "is-calm" in (backdrop.get("class") or [])
+    assert backdrop.get("data-yc-status") == "normal"
+    # 位于 #lpi 下方、#tail-returns 上方
+    backdrop_children = [el.get("id") for el in normal_soup.select_one("section.zone#backdrop").find_all(recursive=False) if el.get("id")]
+    assert backdrop_children.index("yield-curve-backdrop") == backdrop_children.index("lpi") + 1
+    assert backdrop_children.index("tail-returns") == backdrop_children.index("yield-curve-backdrop") + 1
+    backdrop_text = backdrop.get_text(" ", strip=True)
+    assert "2Y-10Y 收益率曲线背景监测" in backdrop_text
+    assert "2Y–10Y Yield Curve" in backdrop_text
+    assert "正斜率正常" in backdrop_text
+    assert "10Y-3M" in backdrop_text
+    assert backdrop.select_one('a.yc-jump-link[href="#rates"]') is not None
+
+    t10y2y = normal_soup.select_one('#rates [data-card-id="T10Y2Y"]')
+    assert t10y2y is not None
+    assert t10y2y.get("data-state") == "context"
+    assert t10y2y.select_one(".badge").get_text(strip=True) == "背景"
+    assert "正斜率正常" in t10y2y.select_one(".card-badges").get_text(" ", strip=True)
+    assert "正斜率" in t10y2y.select_one('[data-line="current"] .exp-text').get_text(" ", strip=True)
+    assert "倒挂" in t10y2y.select_one('[data-line="what"] .exp-text').get_text(" ", strip=True)
+
+    # 2. rate-spreads 图表常态下必含 0 bp 水平虚线与标注，全正值不含 0 以下淡红带
+    normal_chart = fixture_build.view_model["charts"]["rate-spreads"]
+    normal_shapes = normal_chart["layout"]["shapes"]
+    zero_lines = [s for s in normal_shapes if s.get("type") == "line" and s.get("y0") == 0 and s.get("y1") == 0]
+    assert len(zero_lines) == 1 and zero_lines[0]["line"]["dash"] == "dash"
+    assert any("0 bp 倒挂线" in a.get("text", "") for a in normal_chart["layout"]["annotations"])
+    assert normal_chart["layout"]["yaxis"]["rangemode"] == "tozero"
+    assert normal_chart["layout"]["yaxis"]["zeroline"] is False
+
+    # 3. 触发态三连测（near_inversion / post_inversion_watch / inverted）均亮总览横幅且三层同步联动
+    cases = [
+        (
+            "near_inversion", "yellow", "贴近倒挂",
+            {"status": "near_inversion", "status_label_zh": "贴近倒挂", "tone": "yellow",
+             "show_overview_banner": True, "spread_bp": 8.0, "as_of": "2026-12-07",
+             "is_stale": False, "near_threshold_bp": 15.0, "consecutive_inverted_days": 0,
+             "days_since_uninversion": None, "last_inversion_duration_days": 0,
+             "t10y3m_bp": 12.0, "t10y3m_confirm_label_zh": "10Y-3M 同步保持正斜率",
+             "detail_zh": "10 年期与 2 年期美债利差不足 15 bp，尚未倒挂。", "anchor_href": "#rates"},
+            ("贴近倒挂", "不足 15 bp"),
+        ),
+        (
+            "post_inversion_watch", "orange", "刚解倒挂观察期",
+            {"status": "post_inversion_watch", "status_label_zh": "刚解倒挂观察期", "tone": "orange",
+             "show_overview_banner": True, "spread_bp": 9.0, "as_of": "2026-12-07",
+             "is_stale": False, "post_inversion_window_days": 60, "consecutive_inverted_days": 0,
+             "days_since_uninversion": 12, "last_inversion_duration_days": 28,
+             "t10y3m_bp": 6.0, "t10y3m_confirm_label_zh": "10Y-3M 同步保持正斜率",
+             "detail_zh": "上一轮倒挂持续 28 个交易日，解倒挂后已过 12 个交易日。历史上，经济与市场下行压力常在解倒挂后的牛陡阶段滞后显现。",
+             "anchor_href": "#rates"},
+            ("刚解倒挂观察期", "牛陡", "12", "28"),
+        ),
+        (
+            "inverted", "red", "倒挂中",
+            {"status": "inverted", "status_label_zh": "倒挂中", "tone": "red",
+             "show_overview_banner": True, "spread_bp": -22.0, "as_of": "2026-12-07",
+             "is_stale": False, "consecutive_inverted_days": 24, "trough_bp": -31.0,
+             "trough_date": "2026-11-20", "days_since_uninversion": None, "last_inversion_duration_days": 0,
+             "t10y3m_bp": -15.0, "t10y3m_confirm_label_zh": "10Y-3M 同步倒挂互证",
+             "detail_zh": "10 年期美债收益率已连续 24 个交易日低于 2 年期，本轮利差最低为 -31 bp（2026-11-20）。",
+             "anchor_href": "#rates"},
+            ("倒挂中", "24", "-31 bp", "同步倒挂互证"),
+        ),
+    ]
+    for status, tone, label, alert_payload, tokens in cases:
+        mutated = deepcopy(fixture_build.view_model)
+        mutated["yield_curve_alert"] = alert_payload
+        soup = BeautifulSoup(render_dashboard_html(mutated), "html.parser")
+
+        # 总览横幅位于 ai-summary 下方、key-takeaway 上方，不干扰 <section> 列表与 26 模块目录
+        overview = soup.select_one("section.zone#overview")
+        assert [el.get("id") for el in overview.find_all("section", recursive=False)][:2] == ["ai-summary", "key-takeaway"]
+        direct_ids = [el.get("id") for el in overview.find_all(recursive=False) if el.get("id")]
+        assert direct_ids.index("yield-curve-overview-banner") == direct_ids.index("ai-summary") + 1
+        assert direct_ids.index("key-takeaway") == direct_ids.index("yield-curve-overview-banner") + 1
+        assert len(soup.select("#toc-drawer [data-toc-module-link]")) == 26
+
+        banner = soup.select_one("#yield-curve-overview-banner")
+        assert banner is not None and f"tone-{tone}" in (banner.get("class") or [])
+        assert banner.get("data-yc-status") == status
+        assert label in banner.get_text(" ", strip=True)
+        assert banner.select_one('a.yc-jump-link[href="#rates"]') is not None
+
+        bd = soup.select_one("#yield-curve-backdrop")
+        assert bd is not None and "is-alert" in (bd.get("class") or []) and f"tone-{tone}" in (bd.get("class") or [])
+        bd_txt = bd.get_text(" ", strip=True)
+        for token in tokens:
+            assert token in bd_txt, (status, token, bd_txt)
+
+        card = soup.select_one('#rates [data-card-id="T10Y2Y"]')
+        assert card.get("data-state") == "context"
+        assert card.select_one(".badge").get_text(strip=True) == "背景"
+        assert label in card.select_one(".card-badges").get_text(" ", strip=True)
+        card_txt = card.get_text(" ", strip=True)
+        assert not re.search(r"\b(?:NaN|undefined|null)\b", card_txt)
+
+    # 4. unavailable / stale 状态：总览无横幅、L1 低调灰态提示
+    stale_model = deepcopy(fixture_build.view_model)
+    stale_model["yield_curve_alert"] = {
+        "status": "unavailable", "status_label_zh": "数据不可用", "tone": "gray",
+        "show_overview_banner": False, "spread_bp": -12.0, "as_of": "2026-11-01",
+        "is_stale": True, "t10y3m_bp": None, "t10y3m_confirm_label_zh": "10Y-3M 暂缺",
+        "detail_zh": "最新利差已过期，暂停判断。", "anchor_href": "#rates",
+    }
+    stale_soup = BeautifulSoup(render_dashboard_html(stale_model), "html.parser")
+    assert stale_soup.select_one("#yield-curve-overview-banner") is None
+    stale_bd = stale_soup.select_one("#yield-curve-backdrop")
+    assert stale_bd is not None and "is-calm" in (stale_bd.get("class") or [])
+    assert "数据不可用" in stale_bd.get_text(" ", strip=True)
+    assert "鲜度门槛" in stale_soup.select_one('#rates [data-card-id="T10Y2Y"] [data-line="current"]').get_text(" ", strip=True)
+
+    # 5. XSS 与危险 href 防护
+    xss_model = deepcopy(fixture_build.view_model)
+    bad = '</script><img src=x onerror="alert(1)">'
+    xss_model["yield_curve_alert"] = {
+        **cases[2][3],
+        "detail_zh": f"说明 {bad}",
+        "t10y3m_confirm_label_zh": f"互证 {bad}",
+        "anchor_href": "javascript:alert(1)",
+    }
+    xss_html = render_dashboard_html(xss_model)
+    assert "<img" not in xss_html and bad not in xss_html
+    xss_soup = BeautifulSoup(xss_html, "html.parser")
+    assert all("javascript:" not in (a.get("href") or "").lower() for a in xss_soup.select("a[href]"))
+    assert xss_soup.select_one('#yield-curve-overview-banner a.yc-jump-link')["href"] == "#rates"
+    assert xss_soup.select_one('#yield-curve-backdrop a.yc-jump-link')["href"] == "#rates"
+
+    # 6. 端到端倒挂构建：rate-spreads 图表含 0 bp 虚线与 0 以下淡红背景带
+    stamp = datetime(2026, 12, 7, 2, tzinfo=UTC)
+    inv_inputs = build_fixture_inputs(stamp.date())
+    days = [stamp.date() - timedelta(days=i) for i in range(60) if (stamp.date() - timedelta(days=i)).weekday() < 5][:25]
+    inv_points = tuple(SeriesPoint(d, -18.0 - (idx % 5), stamp) for idx, d in enumerate(reversed(days)))
+    inv_inputs = replace(inv_inputs, fred={
+        **inv_inputs.fred,
+        "T10Y2Y": TimeSeries("T10Y2Y", inv_points, "bp", "Daily", "FRED", 5),
+    })
+    inv_build = run_build(tmp_path / "inv.html", tmp_path / "inv_data", fixture=True, save_state=False,
+                          as_of=stamp.date(), inputs=inv_inputs)
+    inv_chart = inv_build.view_model["charts"]["rate-spreads"]
+    inv_shapes = inv_chart["layout"]["shapes"]
+    assert any(s.get("type") == "line" and s.get("y0") == 0 and s.get("y1") == 0 for s in inv_shapes)
+    red_bands = [s for s in inv_shapes if s.get("type") == "rect" and s.get("y1") == 0 and s.get("y0", 0) < 0]
+    assert len(red_bands) == 1 and red_bands[0]["layer"] == "below"
+
+
