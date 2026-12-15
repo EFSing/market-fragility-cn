@@ -696,3 +696,63 @@ def test_close_gate_marks_daily_votes_and_stages_only(fixture_build):
     cache = dict(model["ai_summary"], status="cached", snapshot_counts={"confirmed_stages": 5})
     mismatch = BeautifulSoup(render_dashboard_html({**model, "ai_summary": cache}), "html.parser")
     assert "传导链当前确认" in mismatch.select_one("#ai-summary > .snapshot-notice").get_text()
+
+
+def test_fragility_chain_desktop_detail_panel_and_mobile_fallback(fixture_build):
+    html = fixture_build.output.read_text(encoding="utf-8")
+    soup = BeautifulSoup(html, "html.parser")
+
+    chain = soup.select_one("section#fragility-chain")
+    assert chain is not None
+
+    # 头部「展开全部明细」切换按钮与共享整行宽幅明细面板
+    expand_btn = chain.select_one("#chain-expand-all.chain-toggle-btn.chain-desktop-only")
+    assert expand_btn is not None
+    assert expand_btn.get("aria-expanded") == "false"
+    assert expand_btn.get("aria-controls") == "chain-detail-panel"
+    assert "展开全部明细" in expand_btn.get_text(strip=True)
+
+    panel = chain.select_one("#chain-detail-panel.chain-detail-panel.chain-desktop-only")
+    assert panel is not None
+    assert panel.has_attr("hidden")
+    assert panel.get("data-panel-mode") == "closed"
+    assert panel.select_one('[data-chain-action="expand-all"]') is not None
+    assert panel.select_one('[data-chain-action="close"]') is not None
+
+    # 上方 5 卡均含桌面端操作指示条与移动端/无 JS 降级 <details>
+    cards = chain.select(".chain-steps .stage-card[data-stage-index]")
+    assert [c.get("data-stage-index") for c in cards] == ["0", "1", "2", "3", "4"]
+    expected_counts = [4, 4, 5, 4, 4]
+    for card, cnt in zip(cards, expected_counts):
+        cue = card.select_one(".stage-card-foot.chain-desktop-only [data-stage-cue]")
+        assert cue is not None
+        assert f"查看明细（{cnt} 项）" == cue.get_text(strip=True)
+        assert card.select_one("details.stage-detail") is not None
+
+    # 下方宽幅面板预渲染 5 个阶段分组及全部 21 项横排信号卡
+    panes = panel.select(".chain-stage-group[data-chain-pane]")
+    assert [p.get("data-chain-pane") for p in panes] == ["0", "1", "2", "3", "4"]
+    assert [len(p.select(".chain-signal-card")) for p in panes] == expected_counts
+    assert len(panel.select(".chain-signal-card")) == 21
+    assert len(panes[2].select(".chain-signal-card.is-hard .micro-tag.is-hard")) == 2
+    assert "前日读数·待补验" in panes[4].get_text()
+    for sig_card in panel.select(".chain-signal-card"):
+        assert sig_card.select_one(".chain-sig-name").get_text(strip=True)
+        assert sig_card.select_one(".chain-sig-en").get_text(strip=True)
+        assert sig_card.select_one(".chain-sig-badge").get_text(strip=True)
+        assert sig_card.select_one(".chain-sig-reason").get_text(strip=True)
+        assert "观测日" in sig_card.select_one(".chain-sig-meta").get_text(strip=True)
+
+    # 全页 DOM id 唯一性校验包含新增控件
+    all_ids = [el["id"] for el in soup.find_all(id=True)]
+    assert "chain-expand-all" in all_ids and "chain-detail-panel" in all_ids
+    assert len(all_ids) == len(set(all_ids)), [x for x in all_ids if all_ids.count(x) > 1]
+
+    # 宽幅明细面板同样对异常输入执行 XSS 转义
+    payload = '</script><img src=x onerror="alert(1)">'
+    mutated = deepcopy(fixture_build.view_model)
+    fc_mod = next(m for m in mutated["modules"] if m["id"] == "fragility-chain")
+    fc_mod["data"]["stages"][1]["signals"][0]["reason"] = f"测试条件 {payload}"
+    xss_html = render_dashboard_html(mutated)
+    assert "<img" not in xss_html and payload not in xss_html
+

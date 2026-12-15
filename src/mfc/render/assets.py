@@ -1884,6 +1884,393 @@ main { padding-bottom: 56px; }
 .sig-state { font-weight: 700; white-space: nowrap; color: var(--tone); }
 .sig-reason { color: var(--muted); font-size: 0.72rem; }
 
+/* 传导链桌面端交互切换条与共享整行宽幅明细面板 */
+.chain-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.chain-toggle-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.chain-toggle-btn.is-active,
+.chain-toggle-btn[aria-expanded="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgba(15, 118, 110, 0.12);
+}
+.chain-toggle-caret {
+  display: inline-block;
+  font-size: 0.74rem;
+  line-height: 1;
+  transition: transform 0.16s ease;
+}
+.chain-toggle-btn[aria-expanded="true"] .chain-toggle-caret {
+  transform: rotate(180deg);
+}
+.stage-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface);
+  border-radius: 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px);
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--accent);
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.stage-foot-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stage-foot-caret {
+  font-size: 0.74rem;
+  line-height: 1;
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform 0.16s ease, color 0.15s ease;
+}
+#fragility-chain:not([data-chain-enhanced="true"]) .chain-desktop-only {
+  display: none;
+}
+@media (min-width: 861px) {
+  #fragility-chain[data-chain-enhanced="true"] .stage-detail {
+    display: none;
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card {
+    position: relative;
+    overflow: visible;
+    cursor: pointer;
+    transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card .stage-main {
+    border-radius: calc(var(--radius-md) - 2px) calc(var(--radius-md) - 2px) 0 0;
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--tone-border);
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card:hover .stage-card-foot {
+    background: var(--surface-subtle);
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card.is-selected {
+    transform: none;
+    border-color: var(--tone-bar);
+    box-shadow: 0 0 0 1.5px var(--tone-bar), 0 8px 20px rgba(15, 23, 42, 0.09);
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card.is-selected .stage-main {
+    background: linear-gradient(180deg, var(--tone-bg) 0%, #ffffff 78%);
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card.is-selected .stage-card-foot {
+    background: var(--tone-bg);
+    border-top-color: var(--tone-border);
+    color: var(--tone);
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card.is-selected .stage-foot-caret {
+    transform: rotate(180deg);
+    color: var(--tone);
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card.is-selected::before,
+  #fragility-chain[data-chain-enhanced="true"] .stage-card.is-selected::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 0;
+    height: 0;
+    border-style: solid;
+    pointer-events: none;
+    z-index: 2;
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card.is-selected::before {
+    bottom: -10px;
+    border-width: 9px 9px 0 9px;
+    border-color: var(--tone-bar) transparent transparent transparent;
+  }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card.is-selected::after {
+    bottom: -7.5px;
+    border-width: 8px 8px 0 8px;
+    border-color: var(--tone-bg) transparent transparent transparent;
+  }
+}
+
+.chain-detail-panel {
+  margin-top: 14px;
+  background: linear-gradient(180deg, #fafcff 0%, #f8fafc 100%);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--accent);
+  border-radius: var(--radius-md);
+  padding: 15px 18px 17px;
+  box-shadow: var(--shadow-md);
+}
+.chain-detail-panel[data-panel-mode="single"] {
+  border-color: var(--tone-border, var(--border));
+  border-top: 3px solid var(--tone-bar, var(--accent));
+  box-shadow: inset 3px 0 0 var(--tone-bar, var(--accent)), var(--shadow-md);
+}
+.chain-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.chain-panel-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  min-width: 0;
+}
+.chain-panel-idx {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 5px;
+  background: var(--tone-bg, var(--accent-soft));
+  color: var(--tone, var(--accent));
+  border: 1px solid var(--tone-border, var(--accent-border));
+  font-size: 0.74rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.chain-panel-sep {
+  color: #cbd5e1;
+  font-weight: 700;
+}
+.chain-panel-name {
+  font-size: 0.98rem;
+  font-weight: 750;
+  color: var(--text);
+}
+.chain-panel-en {
+  font-size: 0.78rem;
+  font-weight: 550;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+.chain-panel-count {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.chain-panel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.chain-panel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-body);
+  font-size: 0.76rem;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.chain-panel-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.chain-panel-btn.is-close:hover {
+  background: var(--surface-muted);
+  border-color: #cbd5e1;
+  color: var(--text);
+}
+.chain-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.chain-stage-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chain-detail-panel[data-panel-mode="all"] .chain-stage-group + .chain-stage-group {
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+.chain-detail-panel[data-panel-mode="single"] .chain-group-head {
+  display: none;
+}
+.chain-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.chain-group-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.chain-group-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone-bar);
+  box-shadow: 0 0 0 2.5px var(--tone-bg);
+  flex-shrink: 0;
+}
+.chain-group-idx {
+  font-size: 0.76rem;
+  font-weight: 750;
+  color: var(--tone);
+}
+.chain-group-sep {
+  color: #cbd5e1;
+  font-weight: 700;
+}
+.chain-group-name {
+  font-size: 0.9rem;
+  font-weight: 750;
+  color: var(--text);
+}
+.chain-group-en {
+  font-size: 0.75rem;
+  font-weight: 550;
+  color: var(--muted);
+}
+.chain-group-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.chain-group-count {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.chain-signal-grid {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.chain-signal-grid[data-cols="1"] { grid-template-columns: minmax(0, 1fr); }
+.chain-signal-grid[data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.chain-signal-grid[data-cols="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.chain-signal-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 13px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--tone-bar);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+.chain-signal-card.is-on {
+  background: #fffcf8;
+  border-color: var(--tone-border);
+  border-left-color: var(--tone-bar);
+}
+.chain-sig-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chain-sig-titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chain-sig-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.chain-sig-name {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.35;
+}
+.chain-sig-en {
+  font-size: 0.71rem;
+  font-weight: 500;
+  color: var(--muted);
+  line-height: 1.3;
+}
+.chain-sig-badge {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.chain-sig-reason {
+  font-size: 0.79rem;
+  color: var(--text-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.chain-sig-meta {
+  margin-top: auto;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.chain-sig-date {
+  white-space: nowrap;
+}
+.chain-sig-empty {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin: 0;
+}
+
 /* 融资三腿共振因果视觉条 & 联动控制 */
 .transmission-bar {
   display: grid;
@@ -2380,6 +2767,14 @@ footer strong { color: var(--text-body); }
   .grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .hero-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .chain-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #fragility-chain[data-chain-enhanced="true"] .stage-card.is-selected::before,
+  #fragility-chain[data-chain-enhanced="true"] .stage-card.is-selected::after {
+    display: none;
+  }
+  .chain-signal-grid[data-cols="4"],
+  .chain-signal-grid[data-cols="3"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .split-layout { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -2406,7 +2801,16 @@ footer strong { color: var(--text-body); }
   }
   .health-pill { grid-row: 1; grid-column: 2; }
   .grid, .grid-3, .grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .chain-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chain-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .chain-desktop-only { display: none !important; }
+  .stage-card .explainer {
+    flex: 0 0 auto;
+    margin-top: 0;
+  }
+  .stage-detail { display: block; }
   .factor-dates, .health-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .member-boards { grid-template-columns: minmax(0, 1fr); }
   .transmission-bar {
@@ -3533,6 +3937,204 @@ document.addEventListener('DOMContentLoaded', async () => {
       const range = fundingRanges[key];
       if (range) void applyFundingRange(range, key);
     });
+  }
+
+  // 五阶段传导链桌面端交互：上方 5 卡等高切换 + 下方共享整行宽幅明细面板（移动端保持卡内原位展开）
+  const chainSection = document.getElementById('fragility-chain');
+  const chainPanel = document.getElementById('chain-detail-panel');
+  const chainExpandAllBtn = document.getElementById('chain-expand-all');
+  if (chainSection && chainPanel) {
+    chainSection.dataset.chainEnhanced = 'true';
+    const stageCards = Array.from(chainSection.querySelectorAll('.chain-steps .stage-card[data-stage-index]'));
+    const stagePanes = Array.from(chainPanel.querySelectorAll('[data-chain-pane]'));
+    const paneByIndex = new Map(stagePanes.map((el) => [el.dataset.chainPane, el]));
+    const headSingle = chainPanel.querySelector('[data-chain-head-single]');
+    const headAll = chainPanel.querySelector('[data-chain-head-all]');
+    const panelIdxEl = chainPanel.querySelector('[data-panel-idx]');
+    const panelNameEl = chainPanel.querySelector('[data-panel-name]');
+    const panelEnEl = chainPanel.querySelector('[data-panel-en]');
+    const panelBadgeEl = chainPanel.querySelector('[data-panel-badge]');
+    const panelCountEl = chainPanel.querySelector('[data-panel-count]');
+    const panelHardEl = chainPanel.querySelector('[data-panel-hard]');
+    const panelExpandAllBtn = chainPanel.querySelector('[data-chain-action="expand-all"]');
+    const panelCloseBtn = chainPanel.querySelector('[data-chain-action="close"]');
+    const expandAllLabel = chainExpandAllBtn ? chainExpandAllBtn.querySelector('[data-chain-expand-label]') : null;
+    const desktopMql = window.matchMedia ? window.matchMedia('(min-width: 861px)') : null;
+    const toneClasses = ['tone-green', 'tone-yellow', 'tone-orange', 'tone-red', 'tone-gray'];
+
+    let chainMode = 'closed';
+    let selectedStage = null;
+
+    const isChainDesktop = () => (desktopMql ? desktopMql.matches : window.innerWidth > 860);
+
+    const syncStageCardA11y = () => {
+      const desktop = isChainDesktop();
+      const isAll = chainMode === 'all';
+      for (const card of stageCards) {
+        const idx = card.dataset.stageIndex;
+        const isSelected = chainMode === 'single' && idx === selectedStage;
+        if (desktop) {
+          card.setAttribute('tabindex', '0');
+          card.setAttribute('role', 'button');
+          card.setAttribute('aria-controls', 'chain-detail-panel');
+          card.setAttribute('aria-expanded', String(isSelected || isAll));
+        } else {
+          card.removeAttribute('tabindex');
+          card.removeAttribute('role');
+          card.removeAttribute('aria-controls');
+          card.removeAttribute('aria-expanded');
+        }
+      }
+    };
+
+    const renderChainState = () => {
+      const isAll = chainMode === 'all';
+      const isSingle = chainMode === 'single' && selectedStage !== null && paneByIndex.has(selectedStage);
+      const effectiveMode = isAll ? 'all' : (isSingle ? 'single' : 'closed');
+      chainMode = effectiveMode;
+      if (!isSingle) selectedStage = null;
+
+      chainSection.dataset.chainMode = effectiveMode;
+      chainSection.dataset.selectedStage = selectedStage ?? '';
+      chainPanel.dataset.panelMode = effectiveMode;
+
+      if (chainExpandAllBtn) {
+        chainExpandAllBtn.setAttribute('aria-expanded', String(isAll));
+        chainExpandAllBtn.classList.toggle('is-active', isAll);
+        if (expandAllLabel) {
+          expandAllLabel.textContent = isAll ? '收起全部' : '展开全部明细';
+        }
+      }
+
+      for (const card of stageCards) {
+        const idx = card.dataset.stageIndex;
+        const isSelected = isSingle && idx === selectedStage;
+        card.classList.toggle('is-selected', isSelected);
+        card.classList.toggle('is-all-open', isAll);
+        const cueEl = card.querySelector('[data-stage-cue]');
+        if (cueEl) {
+          cueEl.textContent = isSelected ? '正在查看' : (cueEl.dataset.cueDefault || '查看明细');
+        }
+      }
+
+      for (const tc of toneClasses) chainPanel.classList.remove(tc);
+
+      if (effectiveMode === 'closed') {
+        chainPanel.hidden = true;
+      } else if (effectiveMode === 'single') {
+        const activePane = paneByIndex.get(selectedStage);
+        const d = activePane.dataset;
+        const tone = d.stageTone || 'gray';
+        chainPanel.classList.add(`tone-${tone}`);
+        chainPanel.hidden = false;
+        if (headSingle) headSingle.hidden = false;
+        if (headAll) headAll.hidden = true;
+        if (panelIdxEl) panelIdxEl.textContent = `阶段 ${selectedStage}`;
+        if (panelNameEl) panelNameEl.textContent = d.stageName || '';
+        if (panelEnEl) {
+          panelEnEl.textContent = d.stageEn || '';
+          panelEnEl.hidden = !d.stageEn;
+        }
+        if (panelBadgeEl) panelBadgeEl.textContent = d.stageStatusZh || '—';
+        if (panelCountEl) panelCountEl.textContent = d.stageCount || '';
+        if (panelHardEl) panelHardEl.hidden = d.stageHardOn !== 'true';
+        if (panelExpandAllBtn) panelExpandAllBtn.hidden = false;
+        if (panelCloseBtn) panelCloseBtn.textContent = '收起 ×';
+        for (const pane of stagePanes) {
+          pane.hidden = pane !== activePane;
+        }
+      } else {
+        chainPanel.hidden = false;
+        if (headSingle) headSingle.hidden = true;
+        if (headAll) headAll.hidden = false;
+        if (panelExpandAllBtn) panelExpandAllBtn.hidden = true;
+        if (panelCloseBtn) panelCloseBtn.textContent = '收起全部 ×';
+        for (const pane of stagePanes) {
+          pane.hidden = false;
+        }
+      }
+
+      syncStageCardA11y();
+    };
+
+    const toggleStage = (idx) => {
+      if (!isChainDesktop() || !paneByIndex.has(idx)) return;
+      if (chainMode === 'single' && selectedStage === idx) {
+        chainMode = 'closed';
+        selectedStage = null;
+      } else {
+        chainMode = 'single';
+        selectedStage = idx;
+      }
+      renderChainState();
+    };
+
+    for (const card of stageCards) {
+      const idx = card.dataset.stageIndex;
+      card.addEventListener('click', (ev) => {
+        if (!isChainDesktop()) return;
+        if (ev.target && ev.target.closest && ev.target.closest('details.stage-detail')) return;
+        toggleStage(idx);
+      });
+      card.addEventListener('keydown', (ev) => {
+        if (!isChainDesktop()) return;
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          toggleStage(idx);
+        }
+      });
+    }
+
+    if (chainExpandAllBtn) {
+      chainExpandAllBtn.addEventListener('click', () => {
+        if (!isChainDesktop()) return;
+        if (chainMode === 'all') {
+          chainMode = 'closed';
+          selectedStage = null;
+        } else {
+          chainMode = 'all';
+          selectedStage = null;
+        }
+        renderChainState();
+      });
+    }
+
+    if (panelExpandAllBtn) {
+      panelExpandAllBtn.addEventListener('click', () => {
+        if (!isChainDesktop()) return;
+        chainMode = 'all';
+        selectedStage = null;
+        renderChainState();
+      });
+    }
+
+    if (panelCloseBtn) {
+      panelCloseBtn.addEventListener('click', () => {
+        chainMode = 'closed';
+        selectedStage = null;
+        renderChainState();
+      });
+    }
+
+    chainSection.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && isChainDesktop() && chainMode !== 'closed') {
+        if (typeof isTocOpen === 'function' && isTocOpen()) return;
+        ev.preventDefault();
+        chainMode = 'closed';
+        selectedStage = null;
+        renderChainState();
+      }
+    });
+
+    if (desktopMql) {
+      if (typeof desktopMql.addEventListener === 'function') {
+        desktopMql.addEventListener('change', syncStageCardA11y);
+      } else if (typeof desktopMql.addListener === 'function') {
+        desktopMql.addListener(syncStageCardA11y);
+      }
+    }
+
+    renderChainState();
   }
 
   // 流动性日历筛选

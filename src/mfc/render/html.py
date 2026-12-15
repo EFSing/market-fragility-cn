@@ -672,51 +672,167 @@ def _render_fragility_chain(module: Mapping) -> str:
         parts.append(_render_card(card, wide=True, display_override=disp, extra_tags=extra))
 
     stage_items = []
+    panel_groups = []
+    total_signal_count = 0
     for st in stages:
+        st_idx = int(st.get("index", 0))
         status = str(st.get("status") or "unavailable")
+        status_zh = str(st.get("status_zh") or _STATE_ZH.get(status, "—"))
         tone = _STAGE_TONE.get(status, "gray")
         hard_list = st.get("hard_triggers") or ()
         hard_on = [h for h in hard_list if h.get("state") == "on"]
         hard_tag = '<span class="micro-tag is-hard">硬触发</span>' if hard_on else ""
         exp = st.get("explanation") or {}
+        all_signals = (*hard_list, *(st.get("signals") or ()))
+        sig_count = len(all_signals)
+        total_signal_count += sig_count
+        on_count = int(st.get("on_count", 0))
+        eval_count = int(st.get("evaluable_count", 0))
+        count_text = f"{on_count}/{eval_count} 项触发"
+
         signals_li = []
-        for sig in (*hard_list, *(st.get("signals") or ())):
-            is_hard = sig in hard_list
+        wide_cards_li = []
+        for idx_sig, sig in enumerate(all_signals):
+            is_hard = idx_sig < len(hard_list)
             s_state = str(sig.get("state") or "unavailable")
             s_tone = _SIGNAL_TONE.get(s_state, "gray")
+            s_state_zh = str(sig.get("state_zh") or _STATE_ZH.get(s_state, "—"))
             prefix = "【硬触发】" if is_hard else ""
-            obs_str = f" · 观测日 {sig['observation_date']}" if sig.get("observation_date") else ""
+            obs_date = sig.get("observation_date")
+            obs_str = f" · 观测日 {obs_date}" if obs_date else ""
             sig_en = str(sig.get("name_en") or "").strip()
             sig_en_html = f'<span class="sig-en"> · {_e(sig_en)}</span>' if sig_en else ""
+            lag_html = _lag_badge(sig)
             signals_li.append(
                 f'<li class="tone-{s_tone}">'
                 f'<div class="sig-row"><span class="sig-name">{_e(prefix + str(sig.get("name_zh", "")))}{sig_en_html}</span>'
-                f'<span class="sig-state">{_e(sig.get("state_zh", _STATE_ZH.get(s_state, "—")))}</span></div>'
-                f'<div class="sig-reason">{_e(sig.get("reason", ""))}{_e(obs_str)} {_lag_badge(sig)}</div>'
+                f'<span class="sig-state">{_e(s_state_zh)}</span></div>'
+                f'<div class="sig-reason">{_e(sig.get("reason", ""))}{_e(obs_str)} {lag_html}</div>'
                 "</li>"
             )
+
+            hard_pill = '<span class="micro-tag is-hard">硬触发</span>' if is_hard else ""
+            wide_en_html = f'<div class="chain-sig-en">{_e(sig_en)}</div>' if sig_en else ""
+            meta_left = f'<span class="chain-sig-date">观测日 {_e(obs_date)}</span>' if obs_date else '<span class="chain-sig-date">观测日 —</span>'
+            wide_cls = ["chain-signal-card", f"tone-{s_tone}"]
+            if s_state == "on":
+                wide_cls.append("is-on")
+            if is_hard:
+                wide_cls.append("is-hard")
+            wide_cards_li.append(
+                f'<li class="{" ".join(wide_cls)}">'
+                '<div class="chain-sig-head">'
+                '<div class="chain-sig-titles">'
+                f'<div class="chain-sig-name-row">{hard_pill}<span class="chain-sig-name">{_e(sig.get("name_zh", ""))}</span></div>'
+                f"{wide_en_html}"
+                "</div>"
+                f'<span class="badge chain-sig-badge">{_e(s_state_zh)}</span>'
+                "</div>"
+                f'<div class="chain-sig-reason">{_e(sig.get("reason", ""))}</div>'
+                f'<div class="chain-sig-meta">{meta_left}{lag_html}</div>'
+                "</li>"
+            )
+
         detail_html = (
             '<details class="stage-detail"><summary>子信号明细</summary>'
             f'<ul class="stage-signals">{"".join(signals_li)}</ul></details>'
             if signals_li else ""
         )
+        st_name_zh = str(st.get("name_zh") or "")
         st_en = str(st.get("name_en") or "").strip()
         st_en_html = f'<div class="stage-en">{_e(st_en)}</div>' if st_en else ""
+        cue_default = f"查看明细（{sig_count} 项）" if sig_count else "暂无明细"
+        foot_html = (
+            f'<div class="stage-card-foot chain-desktop-only" aria-hidden="true">'
+            f'<span class="stage-foot-text" data-stage-cue data-cue-default="{_e(cue_default)}">{_e(cue_default)}</span>'
+            '<span class="stage-foot-caret">▾</span>'
+            "</div>"
+        )
         stage_items.append(
-            f'<li class="stage-card tone-{tone}">'
+            f'<li class="stage-card tone-{tone}" data-stage-index="{st_idx}" data-stage-tone="{tone}">'
             '<div class="stage-main">'
-            f'<div class="stage-top"><span class="stage-idx">阶段 {int(st.get("index", 0))}</span>'
-            f'<span class="badge">{_e(st.get("status_zh", "—"))}</span></div>'
-            f'<div class="stage-name">{_e(st.get("name_zh", ""))}</div>'
+            f'<div class="stage-top"><span class="stage-idx">阶段 {st_idx}</span>'
+            f'<span class="badge">{_e(status_zh)}</span></div>'
+            f'<div class="stage-name">{_e(st_name_zh)}</div>'
             f"{st_en_html}"
-            f'<div class="stage-counts"><span>{int(st.get("on_count", 0))}/{int(st.get("evaluable_count", 0))} 项触发</span>{hard_tag}</div>'
+            f'<div class="stage-counts"><span>{_e(count_text)}</span>{hard_tag}</div>'
             "</div>"
             f'{_explainer_block(exp.get("what", ""), exp.get("current", ""), tone)}'
+            f"{foot_html}"
             f"{detail_html}"
             "</li>"
         )
+
+        if sig_count <= 2:
+            grid_cols = max(1, sig_count)
+        elif sig_count == 4:
+            grid_cols = 4
+        else:
+            grid_cols = 3
+        grid_html = (
+            f'<ul class="chain-signal-grid" data-cols="{grid_cols}">{"".join(wide_cards_li)}</ul>'
+            if wide_cards_li else '<p class="chain-sig-empty">该阶段暂无可展示子信号明细。</p>'
+        )
+        group_en_html = f'<span class="chain-group-en">{_e(st_en)}</span>' if st_en else ""
+        panel_groups.append(
+            f'<div class="chain-stage-group tone-{tone}" data-chain-pane="{st_idx}" '
+            f'data-stage-tone="{tone}" data-stage-name="{_e(st_name_zh)}" data-stage-en="{_e(st_en)}" '
+            f'data-stage-status-zh="{_e(status_zh)}" data-stage-count="{_e(count_text)}" '
+            f'data-stage-hard-on="{"true" if hard_on else "false"}">'
+            '<div class="chain-group-head">'
+            '<div class="chain-group-title">'
+            '<span class="chain-group-dot" aria-hidden="true"></span>'
+            f'<span class="chain-group-idx">阶段 {st_idx}</span>'
+            '<span class="chain-group-sep" aria-hidden="true">·</span>'
+            f'<strong class="chain-group-name">{_e(st_name_zh)}</strong>'
+            f"{group_en_html}"
+            "</div>"
+            '<div class="chain-group-meta">'
+            f'<span class="badge">{_e(status_zh)}</span>'
+            f'<span class="chain-group-count">{_e(count_text)}</span>'
+            f"{hard_tag}"
+            "</div>"
+            "</div>"
+            f"{grid_html}"
+            "</div>"
+        )
+
+    head_toggle_html = ""
     if stage_items:
         parts.append(f'<ol class="chain-steps">{"".join(stage_items)}</ol>')
+        parts.append(
+            '<div id="chain-detail-panel" class="chain-detail-panel chain-desktop-only" '
+            'data-panel-mode="closed" role="region" aria-label="传导链阶段子信号明细" hidden>'
+            '<div class="chain-panel-head">'
+            '<div class="chain-panel-title-wrap" data-chain-head-single>'
+            '<span class="chain-panel-idx" data-panel-idx></span>'
+            '<span class="chain-panel-sep" aria-hidden="true">·</span>'
+            '<strong class="chain-panel-name" data-panel-name></strong>'
+            '<span class="chain-panel-en" data-panel-en></span>'
+            '<span class="badge" data-panel-badge></span>'
+            '<span class="chain-panel-count" data-panel-count></span>'
+            '<span class="micro-tag is-hard" data-panel-hard hidden>硬触发</span>'
+            "</div>"
+            '<div class="chain-panel-title-wrap" data-chain-head-all hidden>'
+            '<strong class="chain-panel-name">全部 5 阶段子信号明细</strong>'
+            '<span class="chain-panel-en">All 5 Stages · Signal Breakdown</span>'
+            f'<span class="chain-panel-count">共 {len(stage_items)} 个阶段 · {total_signal_count} 项观测信号</span>'
+            "</div>"
+            '<div class="chain-panel-actions">'
+            '<button type="button" class="chain-panel-btn" data-chain-action="expand-all">展开全部</button>'
+            '<button type="button" class="chain-panel-btn is-close" data-chain-action="close">收起 ×</button>'
+            "</div>"
+            "</div>"
+            f'<div class="chain-panel-body">{"".join(panel_groups)}</div>'
+            "</div>"
+        )
+        head_toggle_html = (
+            '<button type="button" id="chain-expand-all" class="chain-toggle-btn chain-desktop-only" '
+            'data-chain-expand-all aria-expanded="false" aria-controls="chain-detail-panel">'
+            '<span class="chain-toggle-label" data-chain-expand-label>展开全部明细</span>'
+            '<span class="chain-toggle-caret" aria-hidden="true">▾</span>'
+            "</button>"
+        )
 
     if events:
         rows = []
@@ -742,7 +858,8 @@ def _render_fragility_chain(module: Mapping) -> str:
 
     return _module_shell(module["id"], module["title_zh"], "".join(parts),
                          title_en=str(module.get("title_en") or ""),
-                         subtitle="按「背景 → 回购承压 → 准备金稀缺 → 跨资产传导 → 放大器触发」五步追踪压力演进")
+                         subtitle="按「背景 → 回购承压 → 准备金稀缺 → 跨资产传导 → 放大器触发」五步追踪压力演进",
+                         head_badge_html=head_toggle_html)
 
 
 def _render_fsi(module: Mapping, charts: Mapping) -> str:
