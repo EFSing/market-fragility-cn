@@ -88,6 +88,250 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       assert.equal(await index(), latest);
     }
 
+    async function verifyNavigationAndToc(page, label) {
+      const initNav = await page.evaluate(() => {
+        const navIds = Array.from(document.querySelectorAll('.site-header .nav a[href^="#"]'))
+          .map((a) => a.getAttribute('href').slice(1));
+        const locBar = document.getElementById('location-bar');
+        const locRect = locBar ? locBar.getBoundingClientRect() : null;
+        const headerRect = document.querySelector('.site-header')?.getBoundingClientRect();
+        return {
+          navIds,
+          locBarHeight: locRect ? Math.round(locRect.height) : 0,
+          headerHeight: headerRect ? Math.round(headerRect.height) : 0,
+          tocHidden: Boolean(document.getElementById('toc-drawer')?.hidden),
+          tocGroups: document.querySelectorAll('#toc-drawer .toc-group').length,
+          tocModules: document.querySelectorAll('#toc-drawer [data-toc-module-link]').length,
+        };
+      });
+      assert.deepEqual(
+        initNav.navIds,
+        ['overview', 'backdrop', 'conditions', 'crowding', 'amplifiers', 'calendar-health'],
+        `${label} 顶栏导航不是 6 大区: ${JSON.stringify(initNav.navIds)}`
+      );
+      assert.ok(
+        initNav.locBarHeight >= 32 && initNav.locBarHeight <= 40,
+        `${label} 吸顶位置条高度超出紧凑范围 (32-40px): ${initNav.locBarHeight}`
+      );
+      assert.equal(initNav.tocHidden, true, `${label} 目录抽屉默认应闭合`);
+      assert.equal(initNav.tocGroups, 6, `${label} 目录大区数量不符`);
+      assert.equal(initNav.tocModules, 26, `${label} 目录模块数量不符`);
+
+      // 打开目录抽屉 -> Esc 键关闭校验
+      await page.click('#toc-toggle');
+      await page.waitForFunction(() => document.getElementById('toc-drawer')?.hidden === false);
+      assert.equal(await page.getAttribute('#toc-toggle', 'aria-expanded'), 'true', `${label} 目录按钮 aria-expanded 未置 true`);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.getElementById('toc-drawer')?.hidden === true);
+      assert.equal(await page.getAttribute('#toc-toggle', 'aria-expanded'), 'false', `${label} 按 Esc 关闭目录后 aria-expanded 未复位`);
+
+      // 通过目录抽屉依次跳转 L2 信用 / L3 AI / 日历与健康，断言抽屉自动关闭、位置条同步、顶栏高亮、标题零遮挡
+      const hops = [
+        { id: 'corporate-private-credit', zoneId: 'conditions', zoneTitle: 'L2 融资与信用', modTitle: '企业与非银信用压力' },
+        { id: 'ai-capex-sensitivity', zoneId: 'crowding', zoneTitle: 'L3 拥挤与 AI', modTitle: 'AI 算力与基建融资敏感代理' },
+        { id: 'data-health', zoneId: 'calendar-health', zoneTitle: '日历与健康', modTitle: '数据采集源健康与鲜度表' },
+      ];
+      for (const hop of hops) {
+        await page.click('#toc-toggle');
+        await page.waitForFunction(() => document.getElementById('toc-drawer')?.hidden === false);
+        await page.click(`#toc-drawer [data-toc-module-link="${hop.id}"]`);
+        await page.waitForFunction(() => document.getElementById('toc-drawer')?.hidden === true);
+        await page.waitForFunction(
+          ({ id, zoneId, modTitle }) => {
+            const loc = document.getElementById('location-bar');
+            const modText = loc?.querySelector('[data-location-module]')?.textContent?.trim() || '';
+            const navActive = document.querySelector(`.nav a[href="#${zoneId}"]`)?.classList.contains('is-active');
+            const stickyBottom = Math.max(
+              document.querySelector('.site-header')?.getBoundingClientRect().bottom || 0,
+              loc?.getBoundingClientRect().bottom || 0
+            );
+            const targetTop = document.getElementById(id)?.getBoundingClientRect().top ?? 9999;
+            return (
+              loc?.dataset.activeZone === zoneId
+              && modText === modTitle
+              && Boolean(navActive)
+              && targetTop >= stickyBottom - 2
+              && targetTop <= stickyBottom + 48
+            );
+          },
+          hop,
+          { timeout: 6000 }
+        );
+        const landing = await page.evaluate((targetId) => {
+          const header = document.querySelector('.site-header');
+          const locBar = document.getElementById('location-bar');
+          const stickyBottom = Math.max(
+            header ? header.getBoundingClientRect().bottom : 0,
+            locBar ? locBar.getBoundingClientRect().bottom : 0
+          );
+          const target = document.getElementById(targetId);
+          const heading = target?.querySelector('h3');
+          const headingRect = heading ? heading.getBoundingClientRect() : null;
+          const progressW = parseFloat(document.querySelector('[data-reading-progress]')?.style.width || '0');
+          return {
+            stickyBottom: Math.round(stickyBottom),
+            headingTop: headingRect ? Math.round(headingRect.top) : -999,
+            headingBottom: headingRect ? Math.round(headingRect.bottom) : -999,
+            viewportH: window.innerHeight,
+            zoneText: locBar?.querySelector('[data-location-zone]')?.textContent?.trim() || '',
+            modText: locBar?.querySelector('[data-location-module]')?.textContent?.trim() || '',
+            progressW,
+          };
+        }, hop.id);
+        assert.equal(landing.zoneText, hop.zoneTitle, `${label} 跳转 ${hop.id} 后位置条大区异常: ${JSON.stringify(landing)}`);
+        assert.equal(landing.modText, hop.modTitle, `${label} 跳转 ${hop.id} 后位置条模块异常: ${JSON.stringify(landing)}`);
+        assert.ok(
+          landing.headingTop >= landing.stickyBottom - 2 && landing.headingBottom <= landing.viewportH,
+          `${label} 跳转 ${hop.id} 后标题被吸顶栏遮挡或滚出视口: ${JSON.stringify(landing)}`
+        );
+        assert.ok(landing.progressW > 0, `${label} 滚动后阅读进度条未增长: ${landing.progressW}`);
+      }
+
+      // 滚回顶部后位置条与进度条同步恢复，再点顶栏右上角 health-pill 直达 #data-health
+      await page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: 'instant' }));
+      await page.waitForFunction(() => {
+        const loc = document.getElementById('location-bar');
+        return loc?.dataset.activeZone === 'overview'
+          && loc?.querySelector('[data-location-module]')?.textContent?.trim() === 'AI 每日深度研报';
+      });
+      await page.click('.site-header a.health-pill[href="#data-health"]');
+      await page.waitForFunction(() => {
+        const loc = document.getElementById('location-bar');
+        const stickyBottom = Math.max(
+          document.querySelector('.site-header')?.getBoundingClientRect().bottom || 0,
+          loc?.getBoundingClientRect().bottom || 0
+        );
+        const h3Top = document.querySelector('#data-health h3')?.getBoundingClientRect().top ?? -999;
+        return loc?.dataset.activeZone === 'calendar-health' && h3Top >= stickyBottom - 2 && h3Top <= window.innerHeight;
+      }, null, { timeout: 6000 });
+      await page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: 'instant' }));
+      await page.waitForFunction(() => document.getElementById('location-bar')?.dataset.activeZone === 'overview');
+    }
+
+    async function verifyAiSummaryV3(page, label, { expectThreeCols }) {
+      // 1. 初始状态：首屏 10 秒白话层完整可见，第二层 <details class="ai-deep-dive"> 默认闭合
+      const initial = await page.evaluate(() => {
+        const panel = document.getElementById('ai-summary');
+        const headMain = panel?.querySelector('.ai-head-main');
+        const h3 = panel?.querySelector('.ai-title-row h3');
+        const h3Rect = h3?.getBoundingClientRect();
+        const deep = panel?.querySelector('details.ai-deep-dive');
+        const lines = Array.from(panel?.querySelectorAll('.ai-line-card') || []).map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            id: el.dataset.aiLine || '',
+            top: Math.round(r.top),
+            left: Math.round(r.left),
+            h: Math.round(r.height),
+            metric: el.querySelector('.ai-line-metric')?.textContent?.trim() || '',
+            oneliner: el.querySelector('.ai-line-oneliner')?.textContent?.trim() || '',
+          };
+        });
+        const watchDirs = Array.from(panel?.querySelectorAll('.ai-watch-item') || []).map((el) => ({
+          dir: el.dataset.watchDirection || '',
+          h: Math.round(el.getBoundingClientRect().height || 0),
+        }));
+        const quickParts = ['plain-takeaway', 'regime-tilt', 'three-lines-brief', 'stance', 'watchpoints'].map((key) => {
+          const el = panel?.querySelector(`[data-ai-part="${key}"]`);
+          return { key, textLen: (el?.textContent?.trim() || '').length, h: Math.round(el?.getBoundingClientRect().height || 0) };
+        });
+        return {
+          exists: Boolean(panel),
+          status: panel?.dataset.aiStatus || '',
+          schema: panel?.dataset.aiSchema || '',
+          h3Text: h3?.textContent?.trim() || '',
+          regimeBadge: panel?.querySelector('.ai-regime-badge')?.textContent?.trim() || '',
+          overflowX: panel ? panel.scrollWidth > panel.clientWidth + 1 : true,
+          headMainW: Math.round(headMain?.getBoundingClientRect().width || 0),
+          h3W: Math.round(h3Rect?.width || 0),
+          h3H: Math.round(h3Rect?.height || 0),
+          deepExists: Boolean(deep),
+          deepOpen: Boolean(deep?.open),
+          lines,
+          watchDirs,
+          quickParts,
+        };
+      });
+      assert.ok(initial.exists && initial.status === 'ready' && initial.schema === '3', `${label} #ai-summary v3 属性异常: ${JSON.stringify(initial)}`);
+      assert.equal(initial.h3Text, 'AI 每日深度研报');
+      assert.equal(initial.regimeBadge, '转谨慎');
+      assert.equal(initial.overflowX, false, `${label} #ai-summary 横向溢出`);
+      assert.ok(initial.headMainW >= 180 && initial.h3W >= 100 && initial.h3H <= 34, `${label} #ai-summary 标题被挤压: ${JSON.stringify(initial)}`);
+      assert.equal(initial.deepExists, true, `${label} 缺少 <details class="ai-deep-dive">`);
+      assert.equal(initial.deepOpen, false, `${label} <details class="ai-deep-dive"> 默认必须闭合`);
+      assert.deepEqual(initial.lines.map((l) => l.id), ['funding', 'credit', 'ai_equity']);
+      assert.deepEqual(initial.watchDirs.map((w) => w.dir), ['up', 'down', 'watch']);
+      for (const p of initial.quickParts) {
+        assert.ok(p.textLen > 0 && p.h > 0, `${label} AI 首屏白话层段 ${p.key} 未显示: ${JSON.stringify(p)}`);
+      }
+      if (expectThreeCols) {
+        assert.ok(
+          Math.abs(initial.lines[0].top - initial.lines[1].top) <= 4 && Math.abs(initial.lines[1].top - initial.lines[2].top) <= 4,
+          `${label} 三线速览卡在桌面端应 3 列并排: ${JSON.stringify(initial.lines)}`
+        );
+      } else {
+        assert.ok(
+          initial.lines[1].top > initial.lines[0].top && initial.lines[2].top > initial.lines[1].top,
+          `${label} 三线速览卡在窄屏应纵向单列堆叠: ${JSON.stringify(initial.lines)}`
+        );
+      }
+
+      // 2. 点击展开第二层 -> 校验专业摘要、3 节拆解、升降档条件、口径与免责声明全部可见
+      await page.click('#ai-summary details.ai-deep-dive > summary');
+      await page.waitForFunction(() => document.querySelector('#ai-summary details.ai-deep-dive')?.open === true);
+      const expanded = await page.evaluate(() => {
+        const panel = document.getElementById('ai-summary');
+        const downEl = panel?.querySelector('.ai-cond-down');
+        const upEl = panel?.querySelector('.ai-cond-up');
+        const downRect = downEl?.getBoundingClientRect();
+        const upRect = upEl?.getBoundingClientRect();
+        const sections = Array.from(panel?.querySelectorAll('.ai-section-card') || []).map((card) => ({
+          id: card.dataset.aiSection || '',
+          num: card.querySelector('.ai-sec-num')?.textContent?.trim() || '',
+          title: card.querySelector('.ai-sec-title')?.textContent?.trim() || '',
+          bodyLen: (card.querySelector('.ai-sec-body')?.textContent?.trim() || '').length,
+          h: Math.round(card.getBoundingClientRect().height || 0),
+        }));
+        const deepParts = ['headline', 'downgrade-conditions', 'upgrade-conditions', 'sections', 'data-caveats', 'disclaimer'].map((key) => {
+          const el = panel?.querySelector(`[data-ai-part="${key}"]`);
+          return { key, textLen: (el?.textContent?.trim() || '').length, h: Math.round(el?.getBoundingClientRect().height || 0) };
+        });
+        return {
+          condSideBySide: Boolean(
+            downRect && upRect
+            && Math.abs(downRect.top - upRect.top) <= 4
+            && upRect.left >= downRect.right - 2
+            && Math.abs(downRect.height - upRect.height) <= 4
+          ),
+          condStacked: Boolean(downRect && upRect && upRect.top >= downRect.bottom - 2),
+          downItems: downEl?.querySelectorAll('.ai-cond-list li').length || 0,
+          upItems: upEl?.querySelectorAll('.ai-cond-list li').length || 0,
+          sections,
+          deepParts,
+          overflowX: panel ? panel.scrollWidth > panel.clientWidth + 1 : true,
+        };
+      });
+      assert.equal(expanded.overflowX, false, `${label} 展开 AI 深度拆解后发生横向溢出`);
+      if (expectThreeCols) {
+        assert.equal(expanded.condSideBySide, true, `${label} 双向改判卡未等高并排`);
+      } else {
+        assert.equal(expanded.condStacked, true, `${label} 双向改判卡在窄屏未堆叠单列`);
+      }
+      assert.ok(expanded.downItems >= 2 && expanded.upItems >= 2);
+      assert.deepEqual(expanded.sections.map((s) => s.id), ['funding', 'equity_dark_pool', 'credit_calendar']);
+      assert.deepEqual(expanded.sections.map((s) => s.num), ['01', '02', '03']);
+      for (const sec of expanded.sections) {
+        assert.ok(sec.title.length > 0 && sec.bodyLen >= 60 && sec.h > 40, `${label} 分节显示异常: ${JSON.stringify(sec)}`);
+      }
+      for (const p of expanded.deepParts) {
+        assert.ok(p.textLen > 0 && p.h > 0, `${label} 展开后缺少段 ${p.key}: ${JSON.stringify(p)}`);
+      }
+
+      // 3. 再次点击折叠恢复默认收起态
+      await page.click('#ai-summary details.ai-deep-dive > summary');
+      await page.waitForFunction(() => document.querySelector('#ai-summary details.ai-deep-dive')?.open === false);
+    }
+
     // 1. 桌面端 1440x900 完整验收
     const { context, page, pageErrors, consoleErrors } = await openDashboard(browser, server.url, {
       width: 1440,
@@ -141,70 +385,9 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.deepEqual(desktopLayoutAudit.narrowHeadings, [], `桌面端卡片标题被挤压 (<135px): ${JSON.stringify(desktopLayoutAudit.narrowHeadings)}`);
     assert.ok(desktopLayoutAudit.tagRight <= desktopLayoutAudit.bandRight + 0.5, `桌面端 .summary-band .micro-tag 溢出右边界: ${JSON.stringify(desktopLayoutAudit)}`);
 
-    // AI 每日深度研报面板（桌面端 1440x900，Schema v2）：可见、双栏改判卡等高并排、3 节正文齐全、零溢出、零标题挤压
-    const desktopAiAudit = await page.evaluate(() => {
-      const panel = document.getElementById('ai-summary');
-      const headMain = panel?.querySelector('.ai-head-main');
-      const h3 = panel?.querySelector('.ai-title-row h3');
-      const h3Rect = h3?.getBoundingClientRect();
-      const regimeBadge = panel?.querySelector('.ai-regime-badge')?.textContent?.trim() || '';
-      const downEl = panel?.querySelector('.ai-cond-down');
-      const upEl = panel?.querySelector('.ai-cond-up');
-      const downRect = downEl?.getBoundingClientRect();
-      const upRect = upEl?.getBoundingClientRect();
-      const sections = Array.from(panel?.querySelectorAll('.ai-section-card') || []).map((card) => ({
-        id: card.dataset.aiSection || '',
-        num: card.querySelector('.ai-sec-num')?.textContent?.trim() || '',
-        title: card.querySelector('.ai-sec-title')?.textContent?.trim() || '',
-        bodyLen: (card.querySelector('.ai-sec-body')?.textContent?.trim() || '').length,
-        h: Math.round(card.getBoundingClientRect().height || 0),
-      }));
-      const parts = ['headline', 'regime-tilt', 'stance', 'downgrade-conditions', 'upgrade-conditions', 'sections', 'data-caveats', 'disclaimer'].map((key) => {
-        const el = panel?.querySelector(`[data-ai-part="${key}"]`);
-        return {
-          key,
-          text: el?.textContent?.trim() || '',
-          h: Math.round(el?.getBoundingClientRect().height || 0),
-        };
-      });
-      return {
-        exists: Boolean(panel),
-        status: panel?.dataset.aiStatus || '',
-        h3Text: h3?.textContent?.trim() || '',
-        regimeBadge,
-        panelH: Math.round(panel?.getBoundingClientRect().height || 0),
-        overflowX: panel ? panel.scrollWidth > panel.clientWidth + 1 : true,
-        headMainW: Math.round(headMain?.getBoundingClientRect().width || 0),
-        h3W: Math.round(h3Rect?.width || 0),
-        h3H: Math.round(h3Rect?.height || 0),
-        condSideBySide: Boolean(
-          downRect && upRect
-          && Math.abs(downRect.top - upRect.top) <= 4
-          && upRect.left >= downRect.right - 2
-          && Math.abs(downRect.height - upRect.height) <= 4
-        ),
-        downItems: downEl?.querySelectorAll('.ai-cond-list li').length || 0,
-        upItems: upEl?.querySelectorAll('.ai-cond-list li').length || 0,
-        sections,
-        parts,
-      };
-    });
-    assert.ok(desktopAiAudit.exists && desktopAiAudit.panelH > 200, `桌面端 #ai-summary 未正常显示: ${JSON.stringify(desktopAiAudit)}`);
-    assert.equal(desktopAiAudit.status, 'ready', `演练模式 #ai-summary 状态异常: ${desktopAiAudit.status}`);
-    assert.equal(desktopAiAudit.h3Text, 'AI 每日深度研报', `桌面端 #ai-summary 主标题异常: ${desktopAiAudit.h3Text}`);
-    assert.equal(desktopAiAudit.regimeBadge, '转谨慎', `桌面端 #ai-summary 定档徽章异常: ${desktopAiAudit.regimeBadge}`);
-    assert.equal(desktopAiAudit.overflowX, false, `桌面端 #ai-summary 发生横向溢出: ${JSON.stringify(desktopAiAudit)}`);
-    assert.ok(desktopAiAudit.headMainW >= 200 && desktopAiAudit.h3W >= 100 && desktopAiAudit.h3H <= 34, `桌面端 #ai-summary 标题被挤压: ${JSON.stringify(desktopAiAudit)}`);
-    assert.equal(desktopAiAudit.condSideBySide, true, `桌面端 #ai-summary 双向改判双栏卡未等高并排: ${JSON.stringify(desktopAiAudit)}`);
-    assert.ok(desktopAiAudit.downItems >= 2 && desktopAiAudit.upItems >= 2, `桌面端 #ai-summary 改判条件条目不足: ${JSON.stringify(desktopAiAudit)}`);
-    assert.deepEqual(desktopAiAudit.sections.map((s) => s.id), ['funding', 'equity_dark_pool', 'credit_calendar'], `桌面端 #ai-summary 三节顺序异常: ${JSON.stringify(desktopAiAudit.sections)}`);
-    assert.deepEqual(desktopAiAudit.sections.map((s) => s.num), ['01', '02', '03'], `桌面端 #ai-summary 三节编号异常: ${JSON.stringify(desktopAiAudit.sections)}`);
-    for (const sec of desktopAiAudit.sections) {
-      assert.ok(sec.title.length > 0 && sec.bodyLen >= 60 && sec.h > 40, `桌面端 #ai-summary 分节内容异常: ${JSON.stringify(sec)}`);
-    }
-    for (const part of desktopAiAudit.parts) {
-      assert.ok(part.text.length > 0 && part.h > 0, `桌面端 #ai-summary 缺少或隐藏段 ${part.key}: ${JSON.stringify(part)}`);
-    }
+    // AI 每日深度研报面板（桌面端 1440x900，Schema v3 双层研报）+ 6 大区导航与目录抽屉验收
+    await verifyAiSummaryV3(page, '桌面端 1440x900', { expectThreeCols: true });
+    await verifyNavigationAndToc(page, '桌面端 1440x900');
 
     // 全部 123 张卡片可见、含常驻 2 行白话及专业英文术语副标
     const cardAudit = await page.evaluate(() => {
@@ -241,7 +424,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.equal(cardAudit.count, 123, `卡片数量不符: ${cardAudit.count}`);
     assert.deepEqual(cardAudit.broken, [], `存在卡片白话或英文副标异常: ${JSON.stringify(cardAudit.broken)}`);
     assert.ok(cardAudit.modEnCount >= 24, `模块英文副标数量不足: ${cardAudit.modEnCount}`);
-    assert.equal(cardAudit.zoneEnCount, 8, `章节英文副标数量不足: ${cardAudit.zoneEnCount}`);
+    assert.equal(cardAudit.zoneEnCount, 6, `章节英文副标数量不足: ${cardAudit.zoneEnCount}`);
     assert.equal(cardAudit.stageEnCount, 5, `五阶段传导链英文副标数量不足: ${cardAudit.stageEnCount}`);
 
     // 全站 44 张非空图表初始即显示最新观测读数条（无 NaN/undefined）且含垂直定位标线
@@ -614,8 +797,10 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.deepEqual(pageErrors, [], `桌面端交互后存在 pageerror: ${pageErrors.join('; ')}`);
     await context.close();
 
-    // 2. 移动端 390x844 验收、双 Bug 强回归门禁与 v3 截图
+    // 2. 移动端 390x844 验收、防迷路导航、AI v3 双层研报、双 Bug 强回归门禁
     const mobile = await openDashboard(browser, server.url, { width: 390, height: 844 });
+    await verifyAiSummaryV3(mobile.page, '移动端 390x844', { expectThreeCols: false });
+    await verifyNavigationAndToc(mobile.page, '移动端 390x844');
     await verifyEffectiveYields(mobile.page, 390);
     await verifyParallelTracks(mobile.page);
     assert.deepEqual(mobile.pageErrors, [], `移动端存在 pageerror: ${mobile.pageErrors.join('; ')}`);
@@ -862,7 +1047,10 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
         for (const d of document.querySelectorAll('details')) d.open = true;
 
         const header = document.querySelector('.site-header');
+        const locBar = document.getElementById('location-bar');
         const headerHeight = header ? Math.ceil(header.getBoundingClientRect().height) : 0;
+        const locBarHeight = locBar ? Math.ceil(locBar.getBoundingClientRect().height) : 0;
+        const stickyHeight = headerHeight + locBarHeight;
         const zone = document.querySelector('section.zone');
         const scrollMarginTop = zone ? parseFloat(getComputedStyle(zone).scrollMarginTop || '0') : 0;
 
@@ -909,7 +1097,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
         const aiHeadMain = aiPanel?.querySelector('.ai-head-main');
         const aiH3 = aiPanel?.querySelector('.ai-title-row h3');
         const aiH3Rect = aiH3?.getBoundingClientRect();
-        const aiPartsOk = ['headline', 'regime-tilt', 'stance', 'downgrade-conditions', 'upgrade-conditions', 'sections', 'data-caveats', 'disclaimer'].every((key) => {
+        const aiPartsOk = ['plain-takeaway', 'three-lines-brief', 'watchpoints', 'headline', 'regime-tilt', 'stance', 'downgrade-conditions', 'upgrade-conditions', 'sections', 'data-caveats', 'disclaimer'].every((key) => {
           const el = aiPanel?.querySelector(`[data-ai-part="${key}"]`);
           return Boolean(el && el.textContent.trim() && el.getBoundingClientRect().height > 0);
         });
@@ -930,6 +1118,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
 
         return {
           headerHeight,
+          stickyHeight,
           scrollMarginTop,
           bandOverflow,
           bandRight: bandRect ? Math.round(bandRect.right) : 0,
@@ -952,8 +1141,8 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       });
 
       assert.ok(
-        audit.headerHeight < audit.scrollMarginTop,
-        `${label} 顶栏高度 (${audit.headerHeight}) 未小于 scrollMarginTop (${audit.scrollMarginTop})`
+        audit.stickyHeight < audit.scrollMarginTop,
+        `${label} 吸顶总高度 (${audit.stickyHeight}) 未小于 scrollMarginTop (${audit.scrollMarginTop})`
       );
       assert.equal(
         audit.bandOverflow,

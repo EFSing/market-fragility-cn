@@ -32,16 +32,23 @@ _CHAIN_KEY_ZH = {
 }
 _TENOR_ZH = {"UST2Y": "2 年美债", "UST5Y": "5 年美债", "UST10Y": "10 年美债"}
 _SECTION_META = {
-    "overview": ("核心研判", "全局研判结论、五阶段传导链、资金压力指数与近期变化"),
-    "parallel-stress": ("并行监测", "从市场收盘价观察信用和 AI 基建融资压力，两组信号独立计数"),
+    "overview": ("核心研判", "AI 双层研报、全局研判结论、三线总览与五阶段传导链"),
     "backdrop": ("第一层", "慢变量宏观流动性背景与历史条件尾部收益"),
-    "conditions": ("第二层", "美元融资压力三腿共振、准备金、回购、联储资产负债表、信用与利率"),
-    "crowding": ("第三层", "CFTC 期货仓位拥挤度、标普集中度与 AI 龙头广度"),
-    "amplifiers": ("第四层", "盘面风格、做市商 Gamma 放大器与去杠杆恢复确认信号"),
-    "liquidity-calendar": ("前瞻窗口", "未来 120 天附息国债结算、议息、缴税与季末节点"),
-    "data-health": ("数据透明", "全量官方及公开数据采集源的在线状态、鲜度与缓存降级明细"),
+    "conditions": ("第二层", "美元融资三腿、准备金与回购、企业/非银信用压力及官方利差利率"),
+    "crowding": ("第三层", "标普头部集中度、AI 基建融资敏感代理与龙头股广度"),
+    "amplifiers": ("第四层", "盘面风格、做市商 Gamma、暗池承接与去杠杆恢复确认"),
+    "calendar-health": ("日历与透明", "未来 120 天流动性压力日历与全量采集源鲜度状态"),
 }
-_OVERVIEW_ORDER = ("key-takeaway", "parallel-overview", "fragility-chain", "fsi", "recent-changes")
+_SECTION_MODULE_ORDER = {
+    "overview": ("ai-summary", "key-takeaway", "parallel-overview", "fragility-chain", "fsi", "recent-changes"),
+    "crowding": ("cftc-positioning", "spy-concentration", "ai-capex-sensitivity", "ai-breadth"),
+}
+_PARALLEL_TRACK_IDS = frozenset(("corporate-private-credit", "ai-capex-sensitivity"))
+_WATCHPOINT_META = {
+    "up": ("↑", "is-up"),
+    "down": ("↓", "is-down"),
+    "watch": ("◎", "is-watch"),
+}
 _FUNDING_RATES = ("SOFR", "BGCR", "TGCRRATE", "OBFR", "EFFR")
 _FUNDING_VOLUMES = ("SOFRVOL", "BGCRVOL", "TGCRVOLUME", "OBFRVOL", "EFFRVOL")
 _BACKSTOP_IDS = ("RPONTSYD", "SWPT", "H41RESPPALGTRFNWW", "WLCFLPCL", "WLRRAFOIAL")
@@ -612,16 +619,19 @@ def _render_charts_grid(chart_ids: list[str] | tuple[str, ...], charts: Mapping,
 
 def _module_shell(
     mod_id: str, title: str, body: str, *, title_en: str = "", subtitle: str = "", extra_attrs: str = "",
-    module_id: str | None = None,
+    module_id: str | None = None, extra_class: str = "", head_badge_html: str = "",
 ) -> str:
     en_html = f'<span class="module-en">{_e(title_en)}</span>' if title_en else ""
     sub_html = f'<p class="module-subtitle">{_e(subtitle)}</p>' if subtitle else ""
     data_mid = module_id or mod_id
+    cls = f"module {extra_class}".strip()
+    badge_wrap = f'<div class="module-head-badges">{head_badge_html}</div>' if head_badge_html else ""
     return (
-        f'<section class="module" id="{_e(mod_id)}" data-module-id="{_e(data_mid)}"{extra_attrs}>'
+        f'<section class="{_e(cls)}" id="{_e(mod_id)}" data-module-id="{_e(data_mid)}" '
+        f'data-module-title="{_e(title)}"{extra_attrs}>'
         f'<div class="module-head"><div class="module-head-main">'
         f'<div class="module-title-row"><h3>{_e(title)}</h3>{en_html}</div>'
-        f"{sub_html}</div></div>"
+        f"{sub_html}</div>{badge_wrap}</div>"
         f"{body}"
         "</section>"
     )
@@ -1214,10 +1224,50 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
     trigger_zh = str(ai.get("trigger_zh") or "").strip()
     status_zh = str(ai.get("status_zh") or "").strip()
     headline = str(ai.get("headline") or "").strip()
+    plain_takeaway = str(ai.get("plain_takeaway") or "").strip()
     disclaimer = str(
         ai.get("disclaimer_zh")
         or "本总结基于公开市场脆弱性数据整理，衡量系统容错缓冲而非涨跌预测，仅供数据研究参考，不构成任何投资或买卖建议。"
     ).strip()
+
+    raw_brief = ai.get("three_lines_brief")
+    three_lines_brief: list[dict[str, str]] = []
+    if isinstance(raw_brief, (list, tuple)):
+        for item in raw_brief:
+            if not isinstance(item, Mapping):
+                continue
+            label = str(item.get("label") or "").strip()
+            one_liner = str(item.get("one_liner") or "").strip()
+            if label or one_liner:
+                three_lines_brief.append({
+                    "id": str(item.get("id") or "").strip(),
+                    "label": label or "监测主线",
+                    "tone": _tone(item.get("tone")),
+                    "status_short": str(item.get("status_short") or "").strip(),
+                    "one_liner": one_liner,
+                    "key_metric": str(item.get("key_metric") or "").strip(),
+                })
+
+    raw_watch = ai.get("watchpoints")
+    watchpoints: list[dict[str, str]] = []
+    if isinstance(raw_watch, (list, tuple)):
+        for item in raw_watch:
+            if not isinstance(item, Mapping):
+                continue
+            direction = str(item.get("direction") or "watch").strip()
+            if direction not in _WATCHPOINT_META:
+                direction = "watch"
+            w_label = str(item.get("label") or "").strip()
+            w_text = str(item.get("text") or "").strip()
+            if w_text:
+                watchpoints.append({
+                    "direction": direction,
+                    "label": w_label or ("升档红线" if direction == "up" else "转松信号" if direction == "down" else "关键补验"),
+                    "text": w_text,
+                })
+
+    has_v3 = bool(plain_takeaway or three_lines_brief or watchpoints)
+    schema_version = 3 if has_v3 else 2
 
     head_left = (
         '<div class="ai-head-main">'
@@ -1229,7 +1279,7 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
         '</div>'
     )
 
-    if status in {"ready", "cached"} and headline:
+    if status in {"ready", "cached"} and (headline or has_v3):
         notice_html = f'<p class="info-strip is-warn snapshot-notice">{_e(notice)}</p>' if notice else ""
         tone = _tone(ai.get("tone"))
         regime_label = str(ai.get("regime_label") or "").strip()
@@ -1291,8 +1341,8 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
             if regime_tilt else ""
         )
         stance_html = (
-            '<div class="ai-stance" data-ai-part="stance">'
-            '<span class="ai-stance-tag">风险立场</span>'
+            '<div class="ai-stance-bar" data-ai-part="stance">'
+            '<span class="ai-stance-tag">今日风控姿态</span>'
             f'<span class="ai-stance-text">{_e(stance_zh)}</span>'
             '</div>'
             if stance_zh else ""
@@ -1317,6 +1367,24 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
             )
             + '</ul>'
             if upgrade_conditions else '<p class="ai-empty-note">暂无补充升级条件。</p>'
+        )
+        conditions_html = (
+            '<div class="ai-conditions-grid" data-ai-part="conditions">'
+            '<div class="ai-cond-card ai-cond-down" data-ai-part="downgrade-conditions">'
+            '<div class="ai-cond-head">'
+            '<span class="ai-cond-badge">↓ 降档 / 转松条件</span>'
+            '<span class="ai-cond-hint">满足门槛可转松</span>'
+            '</div>'
+            f'{down_body}'
+            '</div>'
+            '<div class="ai-cond-card ai-cond-up" data-ai-part="upgrade-conditions">'
+            '<div class="ai-cond-head">'
+            '<span class="ai-cond-badge">↑ 升级 / 转紧条件</span>'
+            '<span class="ai-cond-hint">触发门槛应转紧</span>'
+            '</div>'
+            f'{up_body}'
+            '</div>'
+            '</div>'
         )
 
         sec_cards = []
@@ -1348,48 +1416,162 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
             '</div>'
             if data_caveats else ""
         )
+        foot_html = f'<div class="ai-foot" data-ai-part="disclaimer"><span>{_e(disclaimer)}</span></div>'
+
+        if has_v3:
+            quick_parts: list[str] = []
+            if plain_takeaway:
+                quick_parts.append(
+                    '<div class="ai-takeaway-card" data-ai-part="plain-takeaway">'
+                    f'<div class="ai-takeaway-top"><span class="ai-kicker">10 秒看懂今日局面</span>{tilt_html}</div>'
+                    f'<p class="ai-takeaway-text">{_e(plain_takeaway)}</p>'
+                    '</div>'
+                )
+            elif tilt_html:
+                quick_parts.append(f'<div class="ai-takeaway-top">{tilt_html}</div>')
+
+            if three_lines_brief:
+                line_cards = []
+                for item in three_lines_brief:
+                    ltone = item["tone"]
+                    lid = item["id"]
+                    line_attr = f' data-ai-line="{_e(lid)}"' if lid else ""
+                    status_badge = (
+                        f'<span class="badge tone-{ltone} ai-line-status">{_e(item["status_short"])}</span>'
+                        if item["status_short"] else ""
+                    )
+                    metric_html = (
+                        f'<div class="ai-line-metric-row"><span class="ai-line-metric">{_e(item["key_metric"])}</span></div>'
+                        if item["key_metric"] else ""
+                    )
+                    line_cards.append(
+                        f'<article class="ai-line-card tone-{ltone}"{line_attr}>'
+                        '<div class="ai-line-head">'
+                        '<span class="ai-line-title-wrap">'
+                        '<span class="ai-line-dot" aria-hidden="true"></span>'
+                        f'<span class="ai-line-label">{_e(item["label"])}</span>'
+                        '</span>'
+                        f'{status_badge}'
+                        '</div>'
+                        f'{metric_html}'
+                        f'<p class="ai-line-oneliner">{_e(item["one_liner"])}</p>'
+                        '</article>'
+                    )
+                quick_parts.append(f'<div class="ai-lines-grid" data-ai-part="three-lines-brief">{"".join(line_cards)}</div>')
+
+            if stance_html:
+                quick_parts.append(stance_html)
+
+            if watchpoints:
+                watch_li = []
+                for wp in watchpoints:
+                    arrow, dir_cls = _WATCHPOINT_META[wp["direction"]]
+                    watch_li.append(
+                        f'<li class="ai-watch-item {dir_cls}" data-watch-direction="{_e(wp["direction"])}">'
+                        f'<span class="ai-watch-badge">{arrow} {_e(wp["label"])}</span>'
+                        f'<span class="ai-watch-text">{_e(wp["text"])}</span>'
+                        '</li>'
+                    )
+                quick_parts.append(
+                    '<div class="ai-watchpoints" data-ai-part="watchpoints">'
+                    '<div class="ai-watch-head">近期只盯这几件事</div>'
+                    f'<ul class="ai-watch-list">{"".join(watch_li)}</ul>'
+                    '</div>'
+                )
+
+            headline_deep = (
+                '<div class="ai-headline-box" data-ai-part="headline">'
+                '<div class="ai-headline-top"><span class="ai-kicker">精炼专业摘要</span></div>'
+                f'<p class="ai-headline-text">{_e(headline)}</p>'
+                '</div>'
+                if headline else ""
+            )
+            deep_meta_parts = []
+            if sections:
+                deep_meta_parts.append(f"{len(sections)} 节专业拆解")
+            if downgrade_conditions or upgrade_conditions:
+                deep_meta_parts.append("升降档门槛")
+            if data_caveats:
+                deep_meta_parts.append("口径说明")
+            deep_meta_txt = " · ".join(deep_meta_parts) or "完整专业依据"
+
+            deep_dive_html = (
+                '<details class="ai-deep-dive" data-ai-part="deep-dive">'
+                '<summary class="ai-deep-summary">'
+                '<span class="ai-deep-summary-main">'
+                '<span class="ai-deep-summary-title">展开完整数据拆解与全量升降档条件</span>'
+                f'<span class="ai-deep-summary-meta">含 {_e(deep_meta_txt)}</span>'
+                '</span>'
+                '<span class="ai-deep-chevron" aria-hidden="true">▾</span>'
+                '</summary>'
+                '<div class="ai-deep-content">'
+                f'{headline_deep}'
+                f'{sections_html}'
+                f'{conditions_html}'
+                f'{caveats_html}'
+                f'{foot_html}'
+                '</div>'
+                '</details>'
+            )
+
+            body_html = f'<div class="ai-quick-layer">{"".join(quick_parts)}</div>{deep_dive_html}'
+            tail_foot_html = ""
+        else:
+            legacy_note = (
+                '<p class="ai-legacy-note" data-ai-part="legacy-note">'
+                '当前沿用旧版缓存，下次刷新后切换为新版双层解读'
+                '</p>'
+            )
+            headline_v2 = (
+                '<div class="ai-headline-box" data-ai-part="headline">'
+                f'<div class="ai-headline-top"><span class="ai-kicker">开篇定性</span>{tilt_html}</div>'
+                f'<p class="ai-headline-text">{_e(headline)}</p>'
+                '</div>'
+            )
+            has_deep_v2 = bool(sections or downgrade_conditions or upgrade_conditions or data_caveats)
+            if has_deep_v2:
+                deep_v2 = (
+                    '<details class="ai-deep-dive" data-ai-part="deep-dive">'
+                    '<summary class="ai-deep-summary">'
+                    '<span class="ai-deep-summary-main">'
+                    '<span class="ai-deep-summary-title">展开完整数据拆解与全量升降档条件</span>'
+                    '<span class="ai-deep-summary-meta">旧版研报结构 · 分节拆解与升降档条件</span>'
+                    '</span>'
+                    '<span class="ai-deep-chevron" aria-hidden="true">▾</span>'
+                    '</summary>'
+                    '<div class="ai-deep-content">'
+                    f'{sections_html}'
+                    f'{conditions_html}'
+                    f'{caveats_html}'
+                    f'{foot_html}'
+                    '</div>'
+                    '</details>'
+                )
+                body_html = f'<div class="ai-quick-layer">{legacy_note}{headline_v2}{stance_html}</div>{deep_v2}'
+                tail_foot_html = ""
+            else:
+                body_html = f'<div class="ai-quick-layer">{legacy_note}{headline_v2}{stance_html}</div>'
+                tail_foot_html = foot_html
 
         return (
             f'<section class="module ai-summary-panel tone-{tone}" id="ai-summary" '
-            f'data-ai-status="{_e(status)}" aria-label="AI 每日深度研报">'
+            f'data-module-id="ai-summary" data-module-title="AI 每日深度研报" '
+            f'data-ai-status="{_e(status)}" data-ai-schema="{schema_version}" aria-label="AI 每日深度研报">'
             f'{notice_html}'
             '<div class="ai-summary-head">'
             f'{head_left}'
             f'<div class="ai-badges">{"".join(badge_parts)}</div>'
             '</div>'
             f'<div class="ai-meta tabular">{"".join(meta_parts)}</div>'
-            '<div class="ai-body">'
-            '<div class="ai-headline-box" data-ai-part="headline">'
-            f'<div class="ai-headline-top"><span class="ai-kicker">开篇定性</span>{tilt_html}</div>'
-            f'<p class="ai-headline-text">{_e(headline)}</p>'
-            f'{stance_html}'
-            '</div>'
-            '<div class="ai-conditions-grid" data-ai-part="conditions">'
-            '<div class="ai-cond-card ai-cond-down" data-ai-part="downgrade-conditions">'
-            '<div class="ai-cond-head">'
-            '<span class="ai-cond-badge">↓ 降档 / 转松条件</span>'
-            '<span class="ai-cond-hint">满足门槛可转松</span>'
-            '</div>'
-            f'{down_body}'
-            '</div>'
-            '<div class="ai-cond-card ai-cond-up" data-ai-part="upgrade-conditions">'
-            '<div class="ai-cond-head">'
-            '<span class="ai-cond-badge">↑ 升级 / 转紧条件</span>'
-            '<span class="ai-cond-hint">触发门槛应转紧</span>'
-            '</div>'
-            f'{up_body}'
-            '</div>'
-            '</div>'
-            f'{sections_html}'
-            f'{caveats_html}'
-            '</div>'
-            f'<div class="ai-foot" data-ai-part="disclaimer"><span>{_e(disclaimer)}</span></div>'
+            f'<div class="ai-body">{body_html}</div>'
+            f'{tail_foot_html}'
             '</section>'
         )
 
     if status == "unconfigured":
         return (
             '<section class="module ai-summary-panel is-placeholder tone-gray" id="ai-summary" '
+            'data-module-id="ai-summary" data-module-title="AI 每日深度研报" '
             'data-ai-status="unconfigured" aria-label="AI 每日深度研报">'
             '<div class="ai-summary-head">'
             f'{head_left}'
@@ -1413,6 +1595,7 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
 
     return (
         '<section class="module ai-summary-panel is-placeholder tone-gray" id="ai-summary" '
+        'data-module-id="ai-summary" data-module-title="AI 每日深度研报" '
         'data-ai-status="unavailable" aria-label="AI 每日深度研报">'
         '<div class="ai-summary-head">'
         f'{head_left}'
@@ -1517,7 +1700,7 @@ def _render_liquidity_calendar(module: Mapping, charts: Mapping) -> str:
         f'<tr id="calendar-empty-row"{empty_hidden}><td colspan="6" class="empty-row">当前筛选条件下暂无流动性事件</td></tr>'
         "</tbody></table></div>"
     )
-    return _module_shell("liquidity-calendar-panel", module["title_zh"], "".join(parts),
+    return _module_shell("liquidity-calendar", module["title_zh"], "".join(parts),
                          title_en=str(module.get("title_en") or ""),
                          subtitle="提前识别未来 120 天内财政发债结算、缴税、FOMC 决议与月末/季末的资金抽水密集周",
                          module_id=str(module["id"]))
@@ -1546,22 +1729,26 @@ def _render_parallel_overview(module: Mapping) -> str:
 
 def _render_parallel_track(module: Mapping, charts: Mapping) -> str:
     body = '<div class="grid">' + "".join(_render_card(card) for card in module["cards"]) + "</div>"
-    anchors = module["data"]["effective_yields"]
+    anchors = (module.get("data") or {}).get("effective_yields") or ()
     if anchors:
         readings = " · ".join(f'{_e(a["name_zh"])} {_e(a["display_value"])}（{_e(a["observation_date"] or "缺测")}）'
                               + _lag_badge(a) for a in anchors)
         body += (f'<p class="info-strip"><a href="#credit-effective-yields">企业绝对融资成本（FRED，通常 T+1）</a>'
                  f'<br>{readings}</p>')
     body += _render_charts_grid(module["chart_ids"], charts)
-    return _module_shell(module["id"], module["title_zh"], body, title_en=module["title_en"],
-                         subtitle="按同日可评估信号计数。0、1、2、3 项及以上依次对应四档压力，少于 3 项可评估时暂缓定档。")
+    return _module_shell(
+        module["id"], module["title_zh"], body, title_en=module["title_en"],
+        subtitle="并行监测子线，按同日可评估信号独立计数（0/1/2/3+ 对应四档压力，少于 3 项暂缓定档），不混入原五阶段传导链。",
+        extra_class="is-parallel-track",
+        head_badge_html='<span class="parallel-pill">并行监测 · 独立计数</span>',
+    )
 
 
 def _render_module(module: Mapping, charts: Mapping) -> str:
     mid = module.get("id", "")
     if mid == "parallel-overview":
         return _render_parallel_overview(module)
-    if module.get("section") == "parallel-stress":
+    if mid in _PARALLEL_TRACK_IDS:
         return _render_parallel_track(module, charts)
     if mid == "key-takeaway":
         return _render_key_takeaway(module)
@@ -1668,7 +1855,7 @@ def _render_health_section(health: Mapping) -> str:
         f'<tr id="health-empty-row"{empty_hidden}><td colspan="5" class="empty-row">当前筛选条件下暂无数据来源记录</td></tr>'
         "</tbody></table></div>"
     )
-    return _module_shell("data-health-panel", "数据采集源健康与鲜度表", stats_html + toolbar + table_html,
+    return _module_shell("data-health", "数据采集源健康与鲜度表", stats_html + toolbar + table_html,
                          title_en="Data Source Health & Freshness",
                          subtitle="实时透明披露每一路官方与公开接口的鲜度状态，发生缓存回退或延迟时一目了然")
 
@@ -1753,55 +1940,155 @@ def render_dashboard_html(view_model: Mapping) -> str:
     health_pill_tone = "orange" if issue_n > 0 else "yellow" if cached_n > 0 else "green"
     health_pill_text = f"在线 {live_n} · 缓存 {cached_n} · 异常 {issue_n}"
 
-    # 导航链接
+    # 导航链接（严格由 view_model["sections"] 驱动，6 大区）
     nav_html = "".join(
-        f'<a href="#{_e(sec["id"])}">{_e(sec["title_zh"])}</a>'
+        f'<a href="#{_e(sec["id"])}" data-nav-link="{_e(sec["id"])}">{_e(sec["title_zh"])}</a>'
         for sec in sections
     )
 
-    # 章节内容
+    # 章节内容与分层目录同步构建
+    by_id: dict[str, Mapping] = {str(mod.get("id")): mod for mod in modules if mod.get("id")}
     by_section: dict[str, list[Mapping]] = {}
     for mod in modules:
         by_section.setdefault(str(mod.get("section") or "overview"), []).append(mod)
 
-    section_blocks = []
+    section_blocks: list[str] = []
+    toc_groups: list[tuple[str, str, str, list[tuple[str, str, bool]]]] = []
+    rendered_module_ids: set[str] = set()
     seen_sections: set[str] = set()
+    report = view_model.get("ai_summary")
+
     for sec in sections:
         sid = str(sec["id"])
         seen_sections.add(sid)
         stitle = str(sec["title_zh"])
         stitle_en = str(sec.get("title_en") or "").strip()
-        tag, desc = _SECTION_META.get(sid, ("章节", ""))
-        if sid == "data-health":
-            inner = _render_health_section(health)
-        else:
-            sec_mods = list(by_section.get(sid, ()))
+        fallback_tag, fallback_desc = _SECTION_META.get(sid, ("章节", ""))
+        tag = str(sec.get("tag") or fallback_tag)
+        desc = str(sec.get("desc") or fallback_desc)
+
+        declared_ids = list(sec.get("module_ids") or ())
+        if not declared_ids:
             if sid == "overview":
-                rank = {mid: i for i, mid in enumerate(_OVERVIEW_ORDER)}
-                sec_mods.sort(key=lambda m: rank.get(m.get("id"), 99))
-                report = view_model.get("ai_summary")
-                inner = _render_ai_summary(report, snapshot_notice(report, view_model)) + "".join(
-                    _render_module(m, charts) for m in sec_mods
-                )
+                declared_ids = ["ai-summary"] + [str(m["id"]) for m in by_section.get(sid, ())]
+            elif sid == "data-health":
+                declared_ids = ["data-health"]
+            elif sid == "calendar-health":
+                declared_ids = [str(m["id"]) for m in by_section.get(sid, ())] + ["data-health"]
             else:
-                inner = "".join(_render_module(m, charts) for m in sec_mods)
+                declared_ids = [str(m["id"]) for m in by_section.get(sid, ())]
+
+        if sid in _SECTION_MODULE_ORDER:
+            order_rank = {mid: idx for idx, mid in enumerate(_SECTION_MODULE_ORDER[sid])}
+            declared_ids.sort(key=lambda mid: order_rank.get(mid, 99))
+
+        inner_parts: list[str] = []
+        toc_items: list[tuple[str, str, bool]] = []
+        for mid in declared_ids:
+            if mid == "ai-summary":
+                ai_html = _render_ai_summary(report, snapshot_notice(report, view_model))
+                if ai_html:
+                    inner_parts.append(ai_html)
+                    toc_items.append(("ai-summary", "AI 每日深度研报", False))
+            elif mid == "data-health":
+                inner_parts.append(_render_health_section(health))
+                toc_items.append(("data-health", "数据采集源健康与鲜度表", False))
+            elif mid in by_id and mid not in rendered_module_ids:
+                mod = by_id[mid]
+                rendered_module_ids.add(mid)
+                inner_parts.append(_render_module(mod, charts))
+                toc_items.append((mid, str(mod.get("title_zh") or mid), mid in _PARALLEL_TRACK_IDS))
+
+        inner = "".join(inner_parts)
         if inner:
             sec_en_html = f'<span class="zone-en">{_e(stitle_en)}</span>' if stitle_en else ""
+            count_txt = f"{len(toc_items)} 项模块"
             section_blocks.append(
-                f'<section class="zone" id="{_e(sid)}" data-nav-section="{_e(sid)}">'
+                f'<section class="zone zone-{_e(sid)}" id="{_e(sid)}" '
+                f'data-nav-section="{_e(sid)}" data-zone-title="{_e(stitle)}">'
                 '<div class="zone-header">'
+                '<div class="zone-header-top">'
                 f'<div class="zone-title-wrap"><span class="zone-tag">{_e(tag)}</span><h2>{_e(stitle)}</h2>{sec_en_html}</div>'
+                f'<span class="zone-count">{_e(count_txt)}</span>'
+                '</div>'
                 f'<p class="zone-desc">{_e(desc)}</p>'
                 "</div>"
                 f"{inner}"
                 "</section>"
             )
+            toc_groups.append((sid, tag, stitle, toc_items))
 
     # 兜底渲染未声明在 sections 中的模块（兼容自定义/精简 view_model）
     for sid, sec_mods in by_section.items():
-        if sid not in seen_sections:
-            inner = "".join(_render_module(m, charts) for m in sec_mods)
-            section_blocks.append(f'<section class="zone" id="{_e(sid)}">{inner}</section>')
+        remaining_mods = [m for m in sec_mods if str(m.get("id")) not in rendered_module_ids]
+        if sid not in seen_sections and remaining_mods:
+            inner = "".join(_render_module(m, charts) for m in remaining_mods)
+            section_blocks.append(f'<section class="zone" id="{_e(sid)}" data-nav-section="{_e(sid)}" data-zone-title="{_e(sid)}">{inner}</section>')
+            toc_groups.append((sid, "章节", sid, [(str(m["id"]), str(m.get("title_zh") or m["id"]), False) for m in remaining_mods]))
+
+    first_zone_id = toc_groups[0][0] if toc_groups else "overview"
+    first_zone_title = toc_groups[0][2] if toc_groups else "总览"
+    first_mod_title = toc_groups[0][3][0][1] if toc_groups and toc_groups[0][3] else title_raw
+    total_toc_mods = sum(len(items) for _, _, _, items in toc_groups)
+
+    toc_groups_html_parts: list[str] = []
+    for sid, tag, stitle, items in toc_groups:
+        mod_links = "".join(
+            '<li>'
+            f'<a class="toc-module-link" href="#{_e(mid)}" data-toc-module-link="{_e(mid)}" data-toc-parent="{_e(sid)}">'
+            f'<span class="toc-module-title">{_e(mtitle)}</span>'
+            + ('<span class="toc-parallel-tag">并行</span>' if is_parallel else "")
+            + '</a></li>'
+            for mid, mtitle, is_parallel in items
+        )
+        toc_groups_html_parts.append(
+            f'<div class="toc-group" data-toc-zone="{_e(sid)}">'
+            f'<a class="toc-zone-link" href="#{_e(sid)}" data-toc-zone-link="{_e(sid)}">'
+            '<span class="toc-zone-dot" aria-hidden="true"></span>'
+            f'<span class="toc-zone-tag">{_e(tag)}</span>'
+            f'<span class="toc-zone-title">{_e(stitle)}</span>'
+            f'<span class="toc-zone-count">{len(items)}</span>'
+            '</a>'
+            f'<ul class="toc-module-list">{mod_links}</ul>'
+            '</div>'
+        )
+    toc_drawer_html = (
+        '<div class="toc-backdrop" id="toc-backdrop" hidden></div>'
+        '<aside class="toc-drawer" id="toc-drawer" role="dialog" aria-modal="true" aria-label="章节目录" hidden>'
+        '<div class="toc-handle" aria-hidden="true"></div>'
+        '<div class="toc-head">'
+        '<div class="toc-head-title">'
+        '<strong>章节目录</strong>'
+        f'<span class="toc-count">{len(toc_groups)} 大区 · {total_toc_mods} 模块</span>'
+        '</div>'
+        '<button type="button" class="toc-close" id="toc-close" aria-label="关闭目录">✕</button>'
+        '</div>'
+        f'<nav class="toc-body" aria-label="全站章节与子模块目录">{"".join(toc_groups_html_parts)}</nav>'
+        '</aside>'
+    )
+    location_bar_html = (
+        f'<div class="location-bar" id="location-bar" data-active-zone="{_e(first_zone_id)}" '
+        'role="region" aria-label="当前阅读位置">'
+        '<div class="wrap location-bar-inner">'
+        '<div class="location-crumb">'
+        '<span class="location-dot" data-location-dot aria-hidden="true"></span>'
+        f'<span class="location-zone" data-location-zone>{_e(first_zone_title)}</span>'
+        '<span class="location-sep" aria-hidden="true">›</span>'
+        f'<span class="location-module" data-location-module>{_e(first_mod_title)}</span>'
+        '</div>'
+        '<button type="button" class="toc-toggle" id="toc-toggle" aria-expanded="false" aria-controls="toc-drawer">'
+        '<svg class="toc-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">'
+        '<path d="M2.5 4h11M2.5 8h11M2.5 12h7.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'
+        '</svg>'
+        '<span>目录</span>'
+        '<span class="toc-caret" aria-hidden="true">▾</span>'
+        '</button>'
+        '</div>'
+        '<div class="reading-progress" aria-hidden="true">'
+        '<div class="reading-progress-fill" data-reading-progress></div>'
+        '</div>'
+        '</div>'
+    )
 
     fixture_banner = (
         '<div class="fixture-banner">当前页面由离线演练数据（Fixture）生成，用于界面验收与规则演示，不代表当日真实市场行情。</div>'
@@ -1829,11 +2116,12 @@ def render_dashboard_html(view_model: Mapping) -> str:
         '<header class="site-header">'
         '<div class="wrap">'
         f'<a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"></span><span>{title}</span></a>'
-        f'<nav class="nav" aria-label="章节导航">{nav_html}</nav>'
+        f'<div class="nav-scroll-wrap" data-nav-wrap><nav class="nav" aria-label="章节导航">{nav_html}</nav></div>'
         f'<a class="health-pill tone-{health_pill_tone}" href="#data-health" title="查看数据健康明细">'
         f'<span class="health-dot" aria-hidden="true"></span><span>{_e(health_pill_text)}</span></a>'
         "</div>"
         "</header>\n"
+        f"{location_bar_html}\n"
         '<section class="hero" id="top">'
         '<div class="wrap hero-grid">'
         '<div class="hero-text">'
@@ -1864,6 +2152,7 @@ def render_dashboard_html(view_model: Mapping) -> str:
         "道富环球投资（SSGA）、SqueezeMetrics、雅虎财经及主流加密衍生品公开资金费率接口。</p>"
         "</div>"
         "</footer>\n"
+        f"{toc_drawer_html}\n"
         f'<script id="mfc-view-model" type="application/json">{payload}</script>\n'
         f"<script>{JS}</script>\n"
         "</body>\n"

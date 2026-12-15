@@ -26,14 +26,12 @@ from .sources.cftc import DISAGGREGATED_MARKETS, TFF_MARKETS
 from .sources.fred_catalog import CATALOG
 
 SECTIONS = (
-    ("overview", "总览", "Overview"),
-    ("parallel-stress", "信用与 AI 压力", "Credit & AI Stress"),
-    ("backdrop", "L1 宏观背景", "L1 · Backdrop"),
-    ("conditions", "L2 融资与流动性", "L2 · Funding & Liquidity"),
-    ("crowding", "L3 持仓拥挤度", "L3 · Crowding"),
-    ("amplifiers", "L4 放大器与恢复", "L4 · Amplifiers & Recovery"),
-    ("liquidity-calendar", "流动性日历", "Liquidity Calendar"),
-    ("data-health", "数据健康", "Data Health"),
+    ("overview", "总览", "Overview", "核心研判", "AI 双层研报、全局研判结论、三线总览与五阶段传导链"),
+    ("backdrop", "L1 宏观背景", "L1 · Backdrop", "第一层", "慢变量宏观流动性背景与历史条件尾部收益"),
+    ("conditions", "L2 融资与信用", "L2 · Funding & Credit", "第二层", "美元融资三腿、准备金与回购、企业/非银信用压力及官方利差利率"),
+    ("crowding", "L3 拥挤与 AI", "L3 · Crowding & AI", "第三层", "标普头部集中度、AI 基建融资敏感代理与龙头股广度"),
+    ("amplifiers", "L4 放大器与恢复", "L4 · Amplifiers & Recovery", "第四层", "盘面风格、做市商 Gamma、暗池承接与去杠杆恢复确认"),
+    ("calendar-health", "日历与健康", "Calendar & Health", "日历与透明", "未来 120 天流动性压力日历与全量采集源鲜度状态"),
 )
 _CUSTOM_CODE_REF = {
     "FSI": "FSI",
@@ -326,7 +324,8 @@ def build_view_model(
         chart_ids = [head.id + "-relative", head.id + "-counts"]
         if head.id == AI_ID:
             chart_ids.append("ai-stress-breadth")
-        module(head.id, "parallel-stress", head.name_zh, head.name_en, (headline, *track.signals.values()), chart_ids,
+        section = "conditions" if head.id == CREDIT_ID else "crowding"
+        module(head.id, section, head.name_zh, head.name_en, (headline, *track.signals.values()), chart_ids,
                effective_yields=anchors if head.id == CREDIT_ID else [], **counts)
         lines.append({"target": head.id, "name_zh": head.name_zh, "name_en": head.name_en,
                       "state_zh": headline["state_zh"], "color": headline["color"], "summary": display,
@@ -370,12 +369,18 @@ def build_view_model(
            votes={id: vote.confirmed for id, vote in recovery.votes.items()},
            counting_rule_zh="只计可评估的五项信号，做市商 Gamma 敞口用于描述放大风险。")
     calendar = metrics.calendar
-    module("liquidity-calendar", "liquidity-calendar", "未来 120 天流动性压力日历", "120-Day Liquidity Calendar",
+    module("liquidity-calendar", "calendar-health", "未来 120 天流动性压力日历", "120-Day Liquidity Calendar",
            (_text_card("liquidity_calendar", "流动性事件", f"{len(calendar.events)} 项",
                        f"窗口内有 {len(calendar.events)} 项事件，季末和再融资结算计双倍权重。",
                        name_en="Upcoming Liquidity Events"),),
            ("liquidity-calendar-chart",), starts=calendar.starts, ends=calendar.ends,
            weeks=calendar.weeks, events=tuple({**asdict(item), "status_zh": item.status.label_zh} for item in calendar.events))
+    module_ids = {id: [] for id, *_ in SECTIONS}
+    for item in modules:
+        module_ids[item["section"]].append(item["id"])
+    # 研报与健康表分别读取顶层 ai_summary 和 health。
+    module_ids["overview"].insert(0, "ai-summary")
+    module_ids["calendar-health"].append("data-health")
     model = {
         "schema_version": 1, "title_zh": "美股与美元流动性脆弱性看板", "as_of": metrics_day,
         "market_close_date": close, "market_close_symbol": metrics.market_close_symbol,
@@ -383,7 +388,10 @@ def build_view_model(
         "mode": "fixture" if fixture else "live",
         "mode_label_zh": "离线演练数据" if fixture else "公开来源数据",
         "disclaimer_zh": "本看板衡量市场脆弱性和压力确认程度，仅供数据研究参考。读数不构成投资建议或涨跌预测。",
-        "sections": tuple({"id": id, "title_zh": name_zh, "title_en": name_en} for id, name_zh, name_en in SECTIONS),
+        "sections": tuple(
+            {"id": id, "title_zh": name_zh, "title_en": name_en, "tag": tag, "desc": desc, "module_ids": module_ids[id]}
+            for id, name_zh, name_en, tag, desc in SECTIONS
+        ),
         "modules": modules, "charts": charts,
         "chart_interactions": {"funding_charts": FUNDING_CHARTS, "funding_ranges": date_ranges(metrics_day)},
         "health": _health_table(health, close),

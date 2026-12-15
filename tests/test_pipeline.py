@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from mfc.ai_summary import PUBLIC_FIELDS, build_summary_snapshot
+from mfc.ai_summary import PUBLIC_FIELDS, build_summary_snapshot, valid_public_ai_summary
 from mfc.health import HealthRegistry, result
 from mfc.models import SourceStatus
 from mfc.pipeline import build_fixture_inputs, collect_live_inputs, run_build
@@ -48,11 +48,14 @@ def test_fixture_build_exposes_all_modules_and_complete_json_contract(tmp_path, 
     summary = loads(public_summary.read_text(encoding="utf-8"))
     assert summary == model["ai_summary"] and set(summary) == set(PUBLIC_FIELDS)
     assert summary["status"] == "ready" and summary["model"] == "deepseek-reasoner（演练样例）"
+    assert summary["schema_version"] == 3 and valid_public_ai_summary(summary)
     assert len(inputs.market) == 50 and len(inputs.cftc) >= 40 and len(inputs.auctions) >= 700
     assert model["built_at"]["beijing"].endswith("+08:00")
     for module in model["modules"]:
         if module["id"] == "parallel-overview":
-            assert len(module["data"]["lines"]) == 3
+            assert [line["target"] for line in module["data"]["lines"]] == [
+                "fragility-chain", "corporate-private-credit", "ai-capex-sensitivity",
+            ]
         else:
             assert module["cards"]
         assert module["title_en"].strip()
@@ -63,7 +66,24 @@ def test_fixture_build_exposes_all_modules_and_complete_json_contract(tmp_path, 
             assert card["explanation"]["current"].strip()
         for chart in module["chart_ids"]:
             assert chart in model["charts"]
-    assert all(sec["title_en"].strip() for sec in model["sections"])
+    assert [(sec["id"], sec["title_zh"], sec["title_en"], sec["tag"], sec["desc"]) for sec in model["sections"]] == [
+        ("overview", "总览", "Overview", "核心研判", "AI 双层研报、全局研判结论、三线总览与五阶段传导链"),
+        ("backdrop", "L1 宏观背景", "L1 · Backdrop", "第一层", "慢变量宏观流动性背景与历史条件尾部收益"),
+        ("conditions", "L2 融资与信用", "L2 · Funding & Credit", "第二层", "美元融资三腿、准备金与回购、企业/非银信用压力及官方利差利率"),
+        ("crowding", "L3 拥挤与 AI", "L3 · Crowding & AI", "第三层", "标普头部集中度、AI 基建融资敏感代理与龙头股广度"),
+        ("amplifiers", "L4 放大器与恢复", "L4 · Amplifiers & Recovery", "第四层", "盘面风格、做市商 Gamma、暗池承接与去杠杆恢复确认"),
+        ("calendar-health", "日历与健康", "Calendar & Health", "日历与透明", "未来 120 天流动性压力日历与全量采集源鲜度状态"),
+    ]
+    directory = {sec["id"]: sec["module_ids"] for sec in model["sections"]}
+    assert directory["overview"][0] == "ai-summary"
+    assert directory["calendar-health"] == ["liquidity-calendar", "data-health"]
+    assert _module(model, "corporate-private-credit")["section"] == "conditions"
+    assert _module(model, "ai-capex-sensitivity")["section"] == "crowding"
+    assert _module(model, "liquidity-calendar")["section"] == "calendar-health"
+    for sec, ids in directory.items():
+        assert [id for id in ids if id not in ("ai-summary", "data-health")] == [
+            module["id"] for module in model["modules"] if module["section"] == sec
+        ]
     cards_by_id = {card["id"]: card for module in model["modules"] for card in module["cards"]}
     for summary_id in ("takeaway", "recent_changes", "tail_returns", "liquidity_calendar"):
         assert cards_by_id[summary_id]["state_zh"] == "摘要"
@@ -141,14 +161,28 @@ def test_one_missing_leg_leaves_other_series_and_html_valid(tmp_path, dates_and_
 
 
 def test_fixture_keeps_ioer_archive_after_recent_history_rolls_forward(tmp_path):
-    build = run_build(tmp_path / "index.html", tmp_path / "data", fixture=True, as_of=date(2028, 1, 3))
+    build = run_build(tmp_path / "dashboard.json", tmp_path / "data", fixture=True, as_of=date(2028, 1, 3))
     ioer = build.health["fred:IOER"]
     assert ioer.observation_date == date(2021, 7, 28)
     assert ioer.status == SourceStatus.LIVE and ioer.delay_days is None
-    html = build.output.read_text(encoding="utf-8")
-    row = next(row for row in re.findall(r'<tr data-health-status="live">.*?</tr>', html) if "fred:IOER" in row)
-    assert 'data-label="延迟天数" class="num"><div class="td-val">—</div>' in row
-    assert "历史归档（官方已停更）" in row
+    row = next(row for row in build.view_model["health"]["rows"] if row["id"] == "fred:IOER")
+    assert row["status"] == "live" and row["delay_days"] is None
+    assert row["issue_zh"] == "历史归档（官方已停更）"
+
+
+@pytest.mark.parametrize("flags,force", [((), False), (("--force-ai-refresh",), True), (("--force-ai-summary",), True)])
+def test_build_cli_passes_opt_in_ai_refresh(monkeypatch, flags, force):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    monkeypatch.setattr("sys.dont_write_bytecode", True)
+    from scripts import build
+
+    def run(output, data_dir, **kwargs):
+        assert kwargs["force_ai_summary"] is force
+        return SimpleNamespace(output=output, health={})
+
+    monkeypatch.setattr(build, "run_build", run)
+    monkeypatch.setattr("sys.argv", ["scripts/build.py", *flags])
+    assert build.main() == 0
 
 
 def test_force_cache_fixture_uses_seeded_cache_and_preserves_source_files(tmp_path, dates_and_inputs, monkeypatch):

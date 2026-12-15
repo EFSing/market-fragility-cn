@@ -55,13 +55,21 @@ def test_takeaway_prints_summary_once_and_uses_a_distinct_current_line(fixture_b
 
 def test_parallel_overview_links_to_independent_tracks_and_dated_credit_anchors(fixture_build):
     soup = BeautifulSoup(fixture_build.output.read_text(encoding="utf-8"), "html.parser")
-    assert soup.select_one('.nav a[href="#parallel-stress"]')
+    assert soup.select_one('.nav a[href="#parallel-stress"]') is None
     assert [link["href"] for link in soup.select("#parallel-overview a")] == [
         "#fragility-chain", "#corporate-private-credit", "#ai-capex-sensitivity"]
+    # 企业与非银信用压力归位 L2（紧邻 #credit），AI 基建融资敏感代理归位 L3（紧邻 #ai-breadth）
+    cond_ids = [el["id"] for el in soup.select("section.zone#conditions > section.module")]
+    assert cond_ids.index("corporate-private-credit") == cond_ids.index("credit") + 1
+    crowd_ids = [el["id"] for el in soup.select("section.zone#crowding > section.module")]
+    assert abs(crowd_ids.index("ai-capex-sensitivity") - crowd_ids.index("ai-breadth")) == 1
     for mid, count in (("corporate-private-credit", 5), ("ai-capex-sensitivity", 4)):
-        assert len(soup.select(f"#{mid} .metric-card")) == count + 1
-        assert soup.select_one(f'#{mid} [data-inspector-for="{mid}-relative"]')
-        assert soup.select_one(f'#{mid} [data-inspector-for="{mid}-counts"]')
+        mod = soup.select_one(f"section.module#{mid}")
+        assert mod is not None and "is-parallel-track" in (mod.get("class") or [])
+        assert "并行监测 · 独立计数" in mod.select_one(".module-head").get_text()
+        assert len(mod.select(".metric-card")) == count + 1
+        assert mod.select_one(f'[data-inspector-for="{mid}-relative"]')
+        assert mod.select_one(f'[data-inspector-for="{mid}-counts"]')
     assert "待补验" in soup.select_one('[data-card-id="BANK_SPILLOVER"]').get_text()
     assert soup.select_one('#corporate-private-credit a[href="#credit-effective-yields"]')
     market_health = {row["id"]: row for row in fixture_build.view_model["health"]["rows"]}
@@ -75,14 +83,39 @@ def test_all_modules_cards_charts_and_permanent_two_line_explainers(fixture_buil
     model = fixture_build.view_model
     soup = BeautifulSoup(html, "html.parser")
 
-    # 顶部导航 8 章节全部锚点有效
+    # 顶部导航 6 大区全部锚点有效，与 view_model["sections"] 严格一致
     nav_links = soup.select(".site-header .nav a[href^='#']")
-    assert len(nav_links) == 8
+    expected_sections = ["overview", "backdrop", "conditions", "crowding", "amplifiers", "calendar-health"]
+    assert [link["href"].lstrip("#") for link in nav_links] == expected_sections
     for link in nav_links:
         target_id = link["href"].lstrip("#")
-        assert soup.find(id=target_id) is not None, target_id
+        assert soup.find("section", id=target_id) is not None, target_id
 
-    # 24 个模块全部渲染
+    # 日历与健康合并至 #calendar-health，保留 #liquidity-calendar 与 #data-health，右上角 health-pill 直达 #data-health
+    cal_health_mods = [el["id"] for el in soup.select("section.zone#calendar-health > section.module")]
+    assert cal_health_mods == ["liquidity-calendar", "data-health"]
+    assert soup.select_one('.site-header a.health-pill[href="#data-health"]') is not None
+
+    # 吸顶位置条与一键目录抽屉结构完整
+    loc_bar = soup.select_one("#location-bar.location-bar")
+    assert loc_bar is not None
+    assert loc_bar.select_one("[data-location-zone]").get_text(strip=True) == "总览"
+    assert loc_bar.select_one("[data-location-module]").get_text(strip=True) == "AI 每日深度研报"
+    assert loc_bar.select_one("[data-reading-progress]") is not None
+    toc_toggle = loc_bar.select_one("#toc-toggle")
+    assert toc_toggle is not None and toc_toggle.get("aria-expanded") == "false"
+    assert toc_toggle.get("aria-controls") == "toc-drawer"
+    toc_drawer = soup.select_one("#toc-drawer.toc-drawer")
+    assert toc_drawer is not None and toc_drawer.has_attr("hidden")
+    assert len(toc_drawer.select(".toc-group")) == 6
+    toc_mod_ids = [a["data-toc-module-link"] for a in toc_drawer.select("[data-toc-module-link]")]
+    dom_mod_ids = [el["id"] for el in soup.select("main section.zone > section.module[id]")]
+    assert toc_mod_ids == dom_mod_ids
+    assert len(toc_mod_ids) == 26
+    assert "并行" in toc_drawer.select_one('[data-toc-module-link="corporate-private-credit"]').get_text()
+    assert "并行" in toc_drawer.select_one('[data-toc-module-link="ai-capex-sensitivity"]').get_text()
+
+    # 24 个数据模块全部渲染
     expected_modules = [m["id"] for m in model["modules"]]
     assert len(expected_modules) == 24
     for mid in expected_modules:
@@ -225,8 +258,8 @@ def test_bilingual_labels_and_chart_inspector_markup(fixture_build):
     model = fixture_build.view_model
     soup = BeautifulSoup(html, "html.parser")
 
-    # 全部 8 个章节与 24 个模块均有英文副标且前端完整渲染
-    assert len(model["sections"]) == 8
+    # 全部 6 个大区与 24 个模块均有英文副标且前端完整渲染
+    assert len(model["sections"]) == 6
     for sec in model["sections"]:
         assert sec.get("title_en"), sec["id"]
         zone = soup.select_one(f'section.zone#{sec["id"]} .zone-en')
@@ -234,8 +267,7 @@ def test_bilingual_labels_and_chart_inspector_markup(fixture_build):
 
     for mod in model["modules"]:
         assert mod.get("title_en"), mod["id"]
-        panel_id = "liquidity-calendar-panel" if mod["id"] == "liquidity-calendar" else mod["id"]
-        mod_en = soup.select_one(f"section.module#{panel_id} .module-en")
+        mod_en = soup.select_one(f'section.module#{mod["id"]} .module-en')
         assert mod_en is not None and mod_en.get_text(strip=True) == mod["title_en"]
 
     # 123 张卡片均含 name_en 与精致英文副标，底部 2 行白话保持纯中文流畅表达
@@ -324,11 +356,12 @@ def test_unique_ids_td_val_wrapper_and_concise_english_names(fixture_build):
     html = fixture_build.output.read_text(encoding="utf-8")
     soup = BeautifulSoup(html, "html.parser")
 
-    # 全页 DOM 零重复 id，且 liquidity-calendar 章节与面板 ID 分离
+    # 全页 DOM 零重复 id，且日历与健康在 #calendar-health 下各保独立模块 ID
     all_ids = [el["id"] for el in soup.find_all(id=True)]
     assert len(all_ids) == len(set(all_ids)), [x for x in all_ids if all_ids.count(x) > 1]
-    assert soup.select_one("section.zone#liquidity-calendar") is not None
-    assert soup.select_one("section.module#liquidity-calendar-panel") is not None
+    assert soup.select_one("section.zone#calendar-health") is not None
+    assert soup.select_one("section.module#liquidity-calendar") is not None
+    assert soup.select_one("section.module#data-health") is not None
 
     # 全站所有数据表非空单元格统一包在单一 .td-val 容器内
     data_tds = [td for td in soup.select(".table td") if "empty-row" not in (td.get("class") or [])]
@@ -390,7 +423,7 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
     html = fixture_build.output.read_text(encoding="utf-8")
     soup = BeautifulSoup(html, "html.parser")
 
-    # 演练模式 ready 状态：位于 #overview 首位（紧接 #key-takeaway 之前），且不破坏 24 模块计数
+    # 演练模式 ready 状态（Schema v3）：位于 #overview 首位（紧接 #key-takeaway 之前）
     overview = soup.select_one("section.zone#overview")
     overview_sections = [el.get("id") for el in overview.find_all("section", recursive=False)]
     assert overview_sections[0] == "ai-summary"
@@ -399,6 +432,7 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
     ai_el = soup.select_one("section#ai-summary")
     assert ai_el is not None
     assert ai_el.get("data-ai-status") == "ready"
+    assert ai_el.get("data-ai-schema") == "3"
     assert ai_el.get("aria-label") == "AI 每日深度研报"
     assert "tone-orange" in (ai_el.get("class") or [])
     head_el = ai_el.select_one(".ai-summary-head")
@@ -417,16 +451,49 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
     assert re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} 北京时间", ai_el.select_one(".ai-meta").get_text())
     assert "对应数据基准日" in ai_el.select_one(".ai-meta").get_text()
 
-    headline_box = ai_el.select_one('.ai-headline-box[data-ai-part="headline"]')
-    assert headline_box is not None
-    assert "开篇定性" in headline_box.get_text()
-    assert "首次定档「转谨慎」" in headline_box.select_one('[data-ai-part="regime-tilt"]').get_text(strip=True)
-    assert headline_box.select_one(".ai-headline-text").get_text(strip=True)
-    stance_el = headline_box.select_one('.ai-stance[data-ai-part="stance"]')
-    assert stance_el is not None and "风险立场" in stance_el.get_text()
+    # 第一层（10 秒白话速览层）：默认展示，不在 <details> 内
+    quick_layer = ai_el.select_one(".ai-quick-layer")
+    assert quick_layer is not None and quick_layer.find_parent("details") is None
+    takeaway_el = quick_layer.select_one('.ai-takeaway-card[data-ai-part="plain-takeaway"]')
+    assert takeaway_el is not None
+    assert "首次定档「转谨慎」" in takeaway_el.select_one('[data-ai-part="regime-tilt"]').get_text(strip=True)
+    assert len(takeaway_el.select_one(".ai-takeaway-text").get_text(strip=True)) >= 20
+
+    line_cards = quick_layer.select('.ai-lines-grid[data-ai-part="three-lines-brief"] .ai-line-card')
+    assert [el.get("data-ai-line") for el in line_cards] == ["funding", "credit", "ai_equity"]
+    for card in line_cards:
+        assert card.select_one(".ai-line-label").get_text(strip=True)
+        assert card.select_one(".ai-line-status").get_text(strip=True)
+        assert card.select_one(".ai-line-metric").get_text(strip=True)
+        assert card.select_one(".ai-line-oneliner").get_text(strip=True)
+
+    stance_el = quick_layer.select_one('.ai-stance-bar[data-ai-part="stance"]')
+    assert stance_el is not None and "今日风控姿态" in stance_el.get_text()
     assert "风险预算" in stance_el.select_one(".ai-stance-text").get_text(strip=True)
 
-    cond_grid = ai_el.select_one(".ai-conditions-grid")
+    watch_items = quick_layer.select('.ai-watchpoints[data-ai-part="watchpoints"] .ai-watch-item')
+    assert [el.get("data-watch-direction") for el in watch_items] == ["up", "down", "watch"]
+    assert "is-up" in watch_items[0]["class"] and "↑" in watch_items[0].select_one(".ai-watch-badge").get_text()
+    assert "is-down" in watch_items[1]["class"] and "↓" in watch_items[1].select_one(".ai-watch-badge").get_text()
+    assert "is-watch" in watch_items[2]["class"] and "◎" in watch_items[2].select_one(".ai-watch-badge").get_text()
+
+    # 第二层（完整专业数据拆解）：默认折叠 <details class="ai-deep-dive">（无 open 属性）
+    deep_dive = ai_el.select_one("details.ai-deep-dive")
+    assert deep_dive is not None and not deep_dive.has_attr("open")
+    assert "展开完整数据拆解" in deep_dive.select_one("summary.ai-deep-summary").get_text()
+
+    headline_box = deep_dive.select_one('.ai-headline-box[data-ai-part="headline"]')
+    assert headline_box is not None and headline_box.select_one(".ai-headline-text").get_text(strip=True)
+
+    sec_cards = deep_dive.select('.ai-sections-stack[data-ai-part="sections"] .ai-section-card')
+    assert len(sec_cards) == 3
+    assert [el.get("data-ai-section") for el in sec_cards] == ["funding", "equity_dark_pool", "credit_calendar"]
+    assert [el.select_one(".ai-sec-num").get_text(strip=True) for el in sec_cards] == ["01", "02", "03"]
+    for card in sec_cards:
+        assert card.select_one(".ai-sec-title").get_text(strip=True)
+        assert len(card.select_one(".ai-sec-body").get_text(strip=True)) >= 60
+
+    cond_grid = deep_dive.select_one(".ai-conditions-grid")
     assert cond_grid is not None
     down_card = cond_grid.select_one('.ai-cond-down[data-ai-part="downgrade-conditions"]')
     up_card = cond_grid.select_one('.ai-cond-up[data-ai-part="upgrade-conditions"]')
@@ -435,19 +502,11 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
     assert len(down_card.select(".ai-cond-list li")) >= 2
     assert len(up_card.select(".ai-cond-list li")) >= 2
 
-    sec_cards = ai_el.select('.ai-sections-stack[data-ai-part="sections"] .ai-section-card')
-    assert len(sec_cards) == 3
-    assert [el.get("data-ai-section") for el in sec_cards] == ["funding", "equity_dark_pool", "credit_calendar"]
-    assert [el.select_one(".ai-sec-num").get_text(strip=True) for el in sec_cards] == ["01", "02", "03"]
-    for card in sec_cards:
-        assert card.select_one(".ai-sec-title").get_text(strip=True)
-        assert len(card.select_one(".ai-sec-body").get_text(strip=True)) >= 60
-
-    caveats_el = ai_el.select_one('.ai-caveats[data-ai-part="data-caveats"]')
+    caveats_el = deep_dive.select_one('.ai-caveats[data-ai-part="data-caveats"]')
     assert caveats_el is not None
     assert caveats_el.get_text(" ", strip=True).startswith("数据时差与边界：")
     assert "离线研报演练" in caveats_el.get_text()
-    assert "不构成任何投资或买卖建议" in ai_el.select_one('.ai-foot[data-ai-part="disclaimer"]').get_text()
+    assert "不构成任何投资或买卖建议" in deep_dive.select_one('.ai-foot[data-ai-part="disclaimer"]').get_text()
 
     # cached + stale_report + off_peak + verdict_tag 与 regime_label 去重 + 私有字段隔离 + XSS 转义
     mutated = deepcopy(fixture_build.view_model)
@@ -459,6 +518,7 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
         "trigger_zh": "告警升级加更",
         "verdict_tag": "转谨慎",
         "regime_tilt": f"维持「转谨慎」，向「中性」边界倾斜 {payload}",
+        "plain_takeaway": f"市场总体偏紧但未失控 {payload}",
         "stance_zh": f"控制杠杆并保留尾部对冲 {payload}",
         "stale_report": True,
         "off_peak": True,
@@ -469,6 +529,8 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
         "reasoning_content": "INTERNAL_CHAIN_OF_THOUGHT_SECRET",
         "api_key": "sk-secret-key-should-never-render",
     })
+    mutated["ai_summary"]["three_lines_brief"][0]["one_liner"] = f"隔夜利差回落 {payload}"
+    mutated["ai_summary"]["watchpoints"][0]["text"] = f"紧盯准备金缓冲 {payload}"
     mutated["ai_summary"]["sections"][0]["body"] = f"隔夜利差回落 {payload}"
     cached_html = render_dashboard_html(mutated)
     cached_soup = BeautifulSoup(cached_html, "html.parser")
@@ -484,6 +546,29 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
     assert "INTERNAL_CHAIN_OF_THOUGHT_SECRET" not in cached_visible
     assert "sk-secret-key-should-never-render" not in cached_visible
 
+    # 旧版 Schema v2 缓存兼容降级：不白屏不退回占位，首屏平滑展示 headline + stance_zh 与旧缓存提示
+    legacy_v2 = deepcopy(fixture_build.view_model)
+    legacy_v2["ai_summary"].update({
+        "schema_version": 2,
+        "status": "cached",
+        "status_zh": "沿用缓存",
+        "plain_takeaway": None,
+        "three_lines_brief": [],
+        "watchpoints": [],
+    })
+    v2_soup = BeautifulSoup(render_dashboard_html(legacy_v2), "html.parser")
+    v2_ai = v2_soup.select_one("#ai-summary")
+    assert v2_ai is not None and v2_ai.get("data-ai-status") == "cached"
+    assert v2_ai.get("data-ai-schema") == "2"
+    assert "is-placeholder" not in (v2_ai.get("class") or [])
+    assert "当前沿用旧版缓存" in v2_ai.select_one('[data-ai-part="legacy-note"]').get_text()
+    assert v2_ai.select_one('.ai-quick-layer [data-ai-part="headline"]') is not None
+    assert v2_ai.select_one('.ai-quick-layer [data-ai-part="stance"]') is not None
+    v2_deep = v2_ai.select_one("details.ai-deep-dive")
+    assert v2_deep is not None and not v2_deep.has_attr("open")
+    assert len(v2_deep.select(".ai-section-card")) == 3
+    assert not re.search(r"\b(?:None|undefined|null)\b", v2_ai.get_text(" ", strip=True))
+
     # 防御性空值处理：缺失可选字段不报错且不渲染 None / undefined
     sparse = deepcopy(fixture_build.view_model)
     sparse["ai_summary"] = {
@@ -496,7 +581,7 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
     sparse_ai = sparse_soup.select_one("#ai-summary")
     assert sparse_ai is not None and sparse_ai.get("data-ai-status") == "ready"
     assert sparse_ai.select_one(".ai-caveats") is None
-    assert sparse_ai.select_one(".ai-stance") is None
+    assert sparse_ai.select_one(".ai-stance-bar") is None
     assert not re.search(r"\b(?:None|undefined|null)\b", sparse_ai.get_text(" ", strip=True))
 
     # unconfigured 状态：温和待配置密钥占位卡，无红框
@@ -513,6 +598,9 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
         "verdict_tag": None,
         "stance_zh": None,
         "headline": None,
+        "plain_takeaway": None,
+        "three_lines_brief": [],
+        "watchpoints": [],
         "sections": [],
         "downgrade_conditions": [],
         "upgrade_conditions": [],

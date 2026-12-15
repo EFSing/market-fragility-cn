@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from mfc._temporary import scratch_parent
-from mfc.ai_summary import PUBLIC_FIELDS, SCHEMA_VERSION, contains_private_text, valid_public_ai_summary
+from mfc.ai_summary import PUBLIC_FIELDS, SUPPORTED_SCHEMA_VERSIONS, contains_private_text, valid_public_ai_summary
 
 if __package__:
     from .refresh_guard import (DEFAULT_MIN_HEALTHY, HEALTH_STATES, GuardError, _decode_object, _read_bounded,
@@ -98,8 +98,8 @@ def _public_ai_summary(path: Path) -> bytes:
     if contains_private_text(raw, api_key) or contains_private_text(payload, api_key):
         raise PublishError("AI 总结包含敏感内容")
     version = payload.get("schema_version")
-    if type(version) is not int or version != SCHEMA_VERSION:
-        raise PublishError(f"AI 总结 schema_version 须为 {SCHEMA_VERSION}")
+    if type(version) is not int or version not in SUPPORTED_SCHEMA_VERSIONS:
+        raise PublishError("AI 总结 schema_version 须为 2 或 3")
     if set(payload).difference(PUBLIC_FIELDS):
         raise PublishError("AI 总结包含非公开字段")
     if not valid_public_ai_summary(payload):
