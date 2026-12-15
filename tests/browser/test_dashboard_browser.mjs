@@ -332,6 +332,171 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       await page.waitForFunction(() => document.querySelector('#ai-summary details.ai-deep-dive')?.open === false);
     }
 
+    async function verifyFragilityChainDesktop(page) {
+      const readChainDesktop = () =>
+        page.evaluate(() => {
+          const sec = document.getElementById('fragility-chain');
+          const panel = document.getElementById('chain-detail-panel');
+          const btn = document.getElementById('chain-expand-all');
+          const cards = Array.from(sec?.querySelectorAll('.chain-steps .stage-card') || []);
+          const heights = cards.map((c) => Math.round(c.getBoundingClientRect().height * 10) / 10);
+          const tops = cards.map((c) => Math.round(c.getBoundingClientRect().top));
+          const inlineDetailsHidden = cards.every((c) => {
+            const d = c.querySelector('details.stage-detail');
+            return !d || getComputedStyle(d).display === 'none';
+          });
+          const panelRect = panel ? panel.getBoundingClientRect() : null;
+          const visiblePanes = Array.from(panel?.querySelectorAll('[data-chain-pane]') || [])
+            .filter((el) => !el.hidden && el.getBoundingClientRect().height > 0)
+            .map((el) => ({
+              idx: el.dataset.chainPane,
+              groupHeadVisible: getComputedStyle(el.querySelector('.chain-group-head')).display !== 'none',
+              cards: Array.from(el.querySelectorAll('.chain-signal-card')).map((sc) => {
+                const r = sc.getBoundingClientRect();
+                return { top: Math.round(r.top), left: Math.round(r.left), width: Math.round(r.width), height: Math.round(r.height) };
+              }),
+            }));
+          return {
+            enhanced: sec?.dataset.chainEnhanced || '',
+            mode: sec?.dataset.chainMode || '',
+            selectedStage: sec?.dataset.selectedStage || '',
+            heights,
+            heightDiff: heights.length ? Math.max(...heights) - Math.min(...heights) : 999,
+            sameRow: tops.length === 5 && Math.max(...tops) - Math.min(...tops) <= 2,
+            inlineDetailsHidden,
+            expandBtnVisible: Boolean(btn && btn.getBoundingClientRect().height > 0),
+            expandBtnText: btn?.textContent?.trim() || '',
+            expandBtnExpanded: btn?.getAttribute('aria-expanded') || '',
+            panelHidden: Boolean(panel?.hidden),
+            panelMode: panel?.dataset.panelMode || '',
+            panelWidth: panelRect ? Math.round(panelRect.width) : 0,
+            panelHeight: panelRect ? Math.round(panelRect.height) : 0,
+            panelTitle: panel?.querySelector('[data-chain-head-single]')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+            selectedCards: cards.filter((c) => c.classList.contains('is-selected')).map((c) => c.dataset.stageIndex),
+            selectedCue: cards.find((c) => c.classList.contains('is-selected'))?.querySelector('[data-stage-cue]')?.textContent?.trim() || '',
+            visiblePanes,
+          };
+        });
+
+      await page.locator('#fragility-chain').scrollIntoViewIfNeeded();
+      const init = await readChainDesktop();
+      assert.equal(init.enhanced, 'true', '桌面端传导链未启用增强模式');
+      assert.equal(init.mode, 'closed', '桌面端传导链明细面板默认应收起');
+      assert.equal(init.panelHidden, true, '桌面端 #chain-detail-panel 默认必须 hidden');
+      assert.equal(init.expandBtnVisible, true, '桌面端「展开全部明细」按钮未显示');
+      assert.equal(init.expandBtnExpanded, 'false');
+      assert.equal(init.inlineDetailsHidden, true, '桌面端卡内 <details.stage-detail> 未隐藏');
+      assert.equal(init.sameRow, true, `桌面端 5 张阶段卡未单行并排: ${JSON.stringify(init)}`);
+      assert.ok(init.heightDiff <= 4, `桌面端初始 5 卡高度差超过 4px: ${JSON.stringify(init.heights)}`);
+
+      // 点击阶段 0 -> 5 卡仍等高（差 <= 4px），下方整行宽幅面板显示阶段 0 的 4 项横排子信号
+      await page.click('#fragility-chain .stage-card[data-stage-index="0"]');
+      const stage0 = await readChainDesktop();
+      assert.equal(stage0.mode, 'single');
+      assert.equal(stage0.panelHidden, false, '点击阶段 0 后宽幅明细面板未显示');
+      assert.ok(stage0.panelWidth >= 1000 && stage0.panelHeight > 80, `宽幅明细面板尺寸异常: ${JSON.stringify(stage0)}`);
+      assert.ok(stage0.heightDiff <= 4, `点击阶段 0 后 5 卡高度差超过 4px: ${JSON.stringify(stage0.heights)}`);
+      assert.deepEqual(stage0.selectedCards, ['0']);
+      assert.equal(stage0.selectedCue, '正在查看');
+      assert.ok(stage0.panelTitle.includes('阶段 0') && stage0.panelTitle.includes('背景'), `面板标题异常: ${stage0.panelTitle}`);
+      assert.equal(stage0.visiblePanes.length, 1);
+      assert.equal(stage0.visiblePanes[0].idx, '0');
+      assert.equal(stage0.visiblePanes[0].groupHeadVisible, false, '单阶段模式下不应重复显示分组头');
+      assert.equal(stage0.visiblePanes[0].cards.length, 4);
+      assert.ok(
+        new Set(stage0.visiblePanes[0].cards.map((c) => c.left)).size >= 2,
+        `阶段 0 子信号未横排多列展示: ${JSON.stringify(stage0.visiblePanes[0].cards)}`
+      );
+
+      // 点击阶段 1 -> 切换至阶段 1，5 卡依然齐整等高
+      await page.click('#fragility-chain .stage-card[data-stage-index="1"]');
+      const stage1 = await readChainDesktop();
+      assert.equal(stage1.mode, 'single');
+      assert.equal(stage1.panelHidden, false);
+      assert.ok(stage1.heightDiff <= 4, `点击阶段 1 后 5 卡高度差超过 4px: ${JSON.stringify(stage1.heights)}`);
+      assert.deepEqual(stage1.selectedCards, ['1']);
+      assert.equal(stage1.selectedCue, '正在查看');
+      assert.ok(stage1.panelTitle.includes('阶段 1') && stage1.panelTitle.includes('回购承压'), `阶段 1 面板标题异常: ${stage1.panelTitle}`);
+      assert.equal(stage1.visiblePanes.length, 1);
+      assert.equal(stage1.visiblePanes[0].idx, '1');
+      assert.equal(stage1.visiblePanes[0].cards.length, 4);
+
+      // 键盘回车再次激活同一张阶段卡 -> 收起；空格 -> 重新打开
+      await page.locator('#fragility-chain .stage-card[data-stage-index="1"]').focus();
+      await page.keyboard.press('Enter');
+      const afterKeyClose = await readChainDesktop();
+      assert.equal(afterKeyClose.panelHidden, true, '键盘 Enter 再次激活阶段 1 未收起面板');
+      await page.keyboard.press(' ');
+      const afterKeyOpen = await readChainDesktop();
+      assert.equal(afterKeyOpen.panelHidden, false, '键盘 Space 未展开阶段 1 面板');
+      assert.deepEqual(afterKeyOpen.selectedCards, ['1']);
+
+      // 点击「展开全部明细」-> 5 个阶段分组全可见，5 卡保持等高
+      await page.click('#chain-expand-all');
+      const allOpen = await readChainDesktop();
+      assert.equal(allOpen.mode, 'all');
+      assert.equal(allOpen.panelHidden, false);
+      assert.equal(allOpen.expandBtnExpanded, 'true');
+      assert.ok(allOpen.expandBtnText.includes('收起全部'), `全部展开按钮文案未切换: ${allOpen.expandBtnText}`);
+      assert.ok(allOpen.heightDiff <= 4, `全部展开态下 5 卡高度差超过 4px: ${JSON.stringify(allOpen.heights)}`);
+      assert.deepEqual(allOpen.visiblePanes.map((p) => p.idx), ['0', '1', '2', '3', '4']);
+      assert.ok(allOpen.visiblePanes.every((p) => p.groupHeadVisible && p.cards.length >= 4), `全部展开态分组显示异常: ${JSON.stringify(allOpen.visiblePanes)}`);
+      await assertNoHorizontalOverflow(page, '桌面端传导链全部展开态 1440x900');
+
+      // 点击「收起」按钮 -> 面板隐藏、按钮复位
+      await page.click('#chain-detail-panel [data-chain-action="close"]');
+      const closed = await readChainDesktop();
+      assert.equal(closed.mode, 'closed');
+      assert.equal(closed.panelHidden, true, '点击「收起」后面板未隐藏');
+      assert.equal(closed.expandBtnExpanded, 'false');
+      assert.ok(closed.expandBtnText.includes('展开全部明细'));
+    }
+
+    async function verifyFragilityChainMobile(page) {
+      await page.locator('#fragility-chain').scrollIntoViewIfNeeded();
+      const before = await page.evaluate(() => {
+        const panel = document.getElementById('chain-detail-panel');
+        const expandBtn = document.getElementById('chain-expand-all');
+        const foots = Array.from(document.querySelectorAll('#fragility-chain .stage-card-foot'));
+        const details = Array.from(document.querySelectorAll('#fragility-chain details.stage-detail'));
+        return {
+          panelDisplay: panel ? getComputedStyle(panel).display : 'none',
+          expandBtnDisplay: expandBtn ? getComputedStyle(expandBtn).display : 'none',
+          footsHidden: foots.every((el) => getComputedStyle(el).display === 'none'),
+          detailCount: details.length,
+          detailsVisible: details.every((d) => getComputedStyle(d).display !== 'none' && d.getBoundingClientRect().height > 0),
+          allClosed: details.every((d) => !d.open),
+        };
+      });
+      assert.equal(before.panelDisplay, 'none', '移动端桌面宽幅明细面板必须隐藏');
+      assert.equal(before.expandBtnDisplay, 'none', '移动端桌面切换按钮必须隐藏');
+      assert.equal(before.footsHidden, true, '移动端桌面底部操作条必须隐藏');
+      assert.equal(before.detailCount, 5);
+      assert.equal(before.detailsVisible, true, '移动端卡内 <details.stage-detail> 未显示');
+      assert.equal(before.allClosed, true, '移动端卡内 <details.stage-detail> 初始应折叠');
+
+      await page.click('#fragility-chain .stage-card[data-stage-index="1"] details.stage-detail > summary');
+      const expanded = await page.evaluate(() => {
+        const d1 = document.querySelector('#fragility-chain .stage-card[data-stage-index="1"] details.stage-detail');
+        const panel = document.getElementById('chain-detail-panel');
+        const sigItems = Array.from(d1?.querySelectorAll('.stage-signals li') || []);
+        return {
+          open: Boolean(d1?.open),
+          panelDisplay: panel ? getComputedStyle(panel).display : 'none',
+          visibleSignals: sigItems.filter((li) => li.getBoundingClientRect().height > 0).length,
+          overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        };
+      });
+      assert.equal(expanded.open, true, '移动端点击阶段 1 子信号明细未能就地展开');
+      assert.equal(expanded.panelDisplay, 'none', '移动端展开卡内明细不应显示桌面共享面板');
+      assert.equal(expanded.visibleSignals, 4, `移动端阶段 1 展开子信号数异常: ${expanded.visibleSignals}`);
+      assert.equal(expanded.overflow, false, '移动端展开传导链明细后发生横向溢出');
+      await assertNoHorizontalOverflow(page, '移动端传导链就地展开 390x844');
+
+      // 收回阶段 1 明细恢复初始态
+      await page.click('#fragility-chain .stage-card[data-stage-index="1"] details.stage-detail > summary');
+    }
+
     // 1. 桌面端 1440x900 完整验收
     const { context, page, pageErrors, consoleErrors } = await openDashboard(browser, server.url, {
       width: 1440,
@@ -385,8 +550,9 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.deepEqual(desktopLayoutAudit.narrowHeadings, [], `桌面端卡片标题被挤压 (<135px): ${JSON.stringify(desktopLayoutAudit.narrowHeadings)}`);
     assert.ok(desktopLayoutAudit.tagRight <= desktopLayoutAudit.bandRight + 0.5, `桌面端 .summary-band .micro-tag 溢出右边界: ${JSON.stringify(desktopLayoutAudit)}`);
 
-    // AI 每日深度研报面板（桌面端 1440x900，Schema v3 双层研报）+ 6 大区导航与目录抽屉验收
+    // AI 每日深度研报面板（桌面端 1440x900，Schema v3 双层研报）+ 五阶段传导链宽幅面板 + 6 大区导航与目录抽屉验收
     await verifyAiSummaryV3(page, '桌面端 1440x900', { expectThreeCols: true });
+    await verifyFragilityChainDesktop(page);
     await verifyNavigationAndToc(page, '桌面端 1440x900');
 
     // 全部 123 张卡片可见、含常驻 2 行白话及专业英文术语副标
@@ -797,9 +963,10 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.deepEqual(pageErrors, [], `桌面端交互后存在 pageerror: ${pageErrors.join('; ')}`);
     await context.close();
 
-    // 2. 移动端 390x844 验收、防迷路导航、AI v3 双层研报、双 Bug 强回归门禁
+    // 2. 移动端 390x844 验收、防迷路导航、AI v3 双层研报、传导链就地展开、双 Bug 强回归门禁
     const mobile = await openDashboard(browser, server.url, { width: 390, height: 844 });
     await verifyAiSummaryV3(mobile.page, '移动端 390x844', { expectThreeCols: false });
+    await verifyFragilityChainMobile(mobile.page);
     await verifyNavigationAndToc(mobile.page, '移动端 390x844');
     await verifyEffectiveYields(mobile.page, 390);
     await verifyParallelTracks(mobile.page);
