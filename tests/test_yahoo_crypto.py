@@ -65,6 +65,119 @@ def test_benchmark_excludes_in_progress_bar_and_accepts_an_early_close(monkeypat
         assert YahooSource(registry).fetch_history("SPY", as_of=day).health.observation_date == expected
 
 
+@pytest.fixture
+def postclose(monkeypatch, registry):
+    frame = pd.DataFrame({
+        "Open": [700., 701., 701.15], "High": [710., 712., 701.88], "Low": [690., 690., 688.45],
+        "Close": [700., 697.43, None], "Adj Close": [699., 697.43, None], "Volume": [100, 200, 74816897],
+    }, index=pd.DatetimeIndex(["2026-12-11", "2026-12-14", "2026-12-15"], tz="America/New_York"))
+    meta = {
+        "exchangeTimezoneName": "America/New_York", "gmtoffset": -18000,
+        "regularMarketPrice": 688.57, "regularMarketTime": 1797368400,
+        "currentTradingPeriod": {"regular": {"start": 1797345000, "end": 1797368400}},
+    }
+    instrument = SimpleNamespace(history=lambda **kw: frame, history_metadata=meta)
+    monkeypatch.setattr("mfc.sources.yahoo.yf.Ticker", lambda ticker: instrument)
+
+    def fetch(now="2026-12-16T01:04Z", as_of=date(2026, 12, 15)):
+        monkeypatch.setattr("mfc.sources.yahoo.utc_now", lambda: pd.Timestamp(now).to_pydatetime())
+        return YahooSource(registry).fetch_history("SPY", as_of=as_of)
+
+    return frame, meta, fetch
+
+
+@pytest.mark.parametrize("rolled", [False, True])
+def test_yahoo_last_close_from_same_session_meta(postclose, rolled):
+    frame, meta, fetch = postclose
+    if rolled:
+        for key in ("start", "end"):
+            meta["currentTradingPeriod"]["regular"][key] += 86400
+    frame.iloc[1, frame.columns.get_loc("Close")] = None
+    response = fetch()
+    assert [bar.observation_date.day for bar in response.data] == [11, 15]
+    last = response.data[-1]
+    assert last.close == last.adjusted_close == 688.57
+    assert response.health.observation_date == date(2026, 12, 15)
+    assert response.health.provenance == "Yahoo meta 收盘价补齐"
+    assert pd.isna(frame.iloc[-1]["Close"])
+
+
+@pytest.mark.parametrize("now,trade", [
+    ("2026-12-15T14:00Z", "2026-12-15T21:00Z"),
+    ("2026-12-15T20:59Z", "2026-12-15T20:59Z"),
+    ("2026-12-15T22:00Z", "2026-12-15T20:59Z"),
+    ("2026-12-15T22:00Z", "2026-12-14T21:00Z"),
+    ("2026-12-15T22:00Z", "2026-12-15T01:00Z"),
+    ("2026-12-15T22:00Z", None),
+])
+def test_yahoo_requires_both_clocks_after_same_session_close(postclose, now, trade):
+    _, meta, fetch = postclose
+    meta["regularMarketTime"] = pd.Timestamp(trade) if trade else None
+    response = fetch(now)
+    assert response.health.observation_date == date(2026, 12, 14)
+    assert response.health.provenance is None
+
+
+@pytest.mark.parametrize("price", [None, 0, -1, float("nan"), float("inf")])
+def test_yahoo_rejects_invalid_meta_price(postclose, price):
+    _, meta, fetch = postclose
+    meta["regularMarketPrice"] = price
+    response = fetch()
+    assert response.health.observation_date == date(2026, 12, 14)
+    assert response.health.provenance is None
+
+
+def test_yahoo_preserves_valid_close_and_adjustment(postclose):
+    frame, _, fetch = postclose
+    frame.loc[frame.index[-1], ["Close", "Adj Close"]] = [689., 688.]
+    response = fetch()
+    assert (response.data[-1].close, response.data[-1].adjusted_close) == (689., 688.)
+    assert response.health.provenance is None
+
+
+@pytest.mark.parametrize("invalid", [0, -1, float("inf")])
+def test_yahoo_repairs_nonpositive_or_nonfinite_close(postclose, invalid):
+    frame, _, fetch = postclose
+    frame["Close"] = [700, 697, invalid]
+    response = fetch()
+    assert response.data[-1].close == response.data[-1].adjusted_close == 688.57
+    assert response.health.provenance == "Yahoo meta 收盘价补齐"
+
+
+def test_yahoo_fills_only_missing_adjustment(postclose):
+    frame, _, fetch = postclose
+    frame.loc[frame.index[-1], "Close"] = 688.57001
+    response = fetch()
+    assert response.data[-1].close == response.data[-1].adjusted_close == 688.57001
+    assert response.health.provenance == "Yahoo meta 收盘价补齐"
+
+
+def test_yahoo_does_not_label_earlier_as_of(postclose):
+    _, _, fetch = postclose
+    response = fetch(as_of=date(2026, 12, 14))
+    assert response.health.observation_date == date(2026, 12, 14)
+    assert response.health.provenance is None
+
+
+def test_yahoo_ignores_empty_placeholder(postclose):
+    frame, _, fetch = postclose
+    frame.loc[frame.index[-1], ["Open", "High", "Low", "Volume"]] = 0
+    response = fetch()
+    assert response.health.observation_date == date(2026, 12, 14)
+    assert response.health.provenance is None
+
+
+def test_yahoo_early_close_with_formatted_metadata(postclose):
+    frame, meta, fetch = postclose
+    frame.index = pd.DatetimeIndex(["2026-11-24", "2026-11-25", "2026-11-27"], tz="America/New_York")
+    end = pd.Timestamp("2026-11-27T13:00:00-05:00")
+    meta["currentTradingPeriod"]["regular"] = {"start": end - pd.Timedelta(hours=3.5), "end": end}
+    meta["regularMarketTime"] = end
+    response = fetch("2026-11-27T18:01Z", end.date())
+    assert response.health.observation_date == end.date()
+    assert response.health.provenance == "Yahoo meta 收盘价补齐"
+
+
 def test_yahoo_normalizes_option_chain_and_preserves_trade_time(monkeypatch, registry, stamp):
     class Ticker:
         options = ("2026-12-18", "2026-12-11", "2026-12-11")

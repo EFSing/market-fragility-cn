@@ -74,6 +74,61 @@ def _timestamp(raw: object) -> datetime | None:
     return value.to_pydatetime()
 
 
+def _positive(raw: object) -> bool:
+    return (number(raw) or 0) > 0
+
+
+def _fill_last_close(frame: pd.DataFrame, instrument, fetched: datetime,
+                     close_minutes: int) -> tuple[pd.DataFrame, date | None]:
+    if frame.empty or not frame.index.is_monotonic_increasing or not frame.index.is_unique:
+        return frame, None
+    row = frame.iloc[-1]
+    if _positive(row.get("Close")) and _positive(row.get("Adj Close")):
+        return frame, None
+    if not any(_positive(row.get(key)) for key in ("Open", "High", "Low", "Volume")):
+        return frame, None
+
+    day = pd.Timestamp(frame.index[-1]).date()
+    try:
+        meta = getattr(instrument, "history_metadata", {}) or {}
+        price = number(meta.get("regularMarketPrice"))
+        traded = _timestamp(meta.get("regularMarketTime"))
+        if price is None or price <= 0 or traded is None or traded > fetched:
+            return frame, None
+        zone = meta.get("exchangeTimezoneName") or "America/New_York"
+        trade = pd.Timestamp(traded).tz_convert(zone)
+        if trade.date() != day:
+            return frame, None
+        # Yahoo may already report the next session. Never infer an early
+        # close from a quote timestamp alone.
+        end = trade.normalize() + pd.Timedelta(hours=16, minutes=close_minutes)
+        regular = meta.get("currentTradingPeriod", {}).get("regular", {})
+        reported = _timestamp(regular.get("end"))
+        if reported and pd.Timestamp(reported).tz_convert(zone).date() == day:
+            reported_end = pd.Timestamp(reported).tz_convert(zone)
+            if reported_end.hour < 16 and (reported_end.hour, reported_end.minute) != (13, 0):
+                return frame, None
+            end = reported_end
+            start = _timestamp(regular.get("start"))
+            if start and (start >= end or pd.Timestamp(start).tz_convert(zone).date() != day):
+                return frame, None
+        if trade < end:
+            return frame, None
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+        return frame, None
+
+    # The latest session has adjustment factor 1. Preserve valid provider values.
+    filled = frame.copy()
+    for key in ("Close", "Adj Close"):
+        if key in filled and pd.api.types.is_integer_dtype(filled[key]):
+            filled[key] = filled[key].astype(float)
+    if not _positive(row.get("Close")):
+        filled.at[frame.index[-1], "Close"] = price
+    if not _positive(row.get("Adj Close")):
+        filled.at[frame.index[-1], "Adj Close"] = filled.at[frame.index[-1], "Close"]
+    return filled, day
+
+
 def parse_price_bars(frame: pd.DataFrame, fetched_at: datetime) -> tuple[PriceBar, ...]:
     required = ["Open", "High", "Low", "Close"]
     if not set(required) <= set(frame.columns):
@@ -147,6 +202,7 @@ class YahooSource:
         frequency, age = ("Weekly", 10) if weekly else ("Daily", 7)
         data = ()
         error = None
+        filled_day = None
         try:
             if ticker not in PRICE_TICKERS:
                 raise ValueError(f"未配置 Yahoo 行情代码 {ticker}")
@@ -156,7 +212,8 @@ class YahooSource:
             local = pd.Timestamp(fetched).tz_convert("America/New_York")
             # Yahoo can include the still-trading session in a daily response.
             # VIX indices continue calculating until 16:15 ET.
-            session_end = local.normalize() + pd.Timedelta(hours=16, minutes=15 if ticker in {"^VIX", "^VIX3M"} else 0)
+            close_minutes = 15 if ticker in {"^VIX", "^VIX3M"} else 0
+            session_end = local.normalize() + pd.Timedelta(hours=16, minutes=close_minutes)
             if local < session_end and not history.empty:
                 metadata = getattr(instrument, "history_metadata", {}) or {}
                 raw_end = metadata.get("currentTradingPeriod", {}).get("regular", {}).get("end")
@@ -164,6 +221,7 @@ class YahooSource:
                 if reported and reported.astimezone(local.tzinfo).date() == local.date():
                     session_end = reported
             cutoff = local.date() - timedelta(days=(local < session_end))
+            history, filled_day = _fill_last_close(history, instrument, fetched, close_minutes)
             data = tuple(bar for bar in parse_price_bars(history, fetched)
                          if bar.observation_date <= min(as_of or cutoff, cutoff))
             if weekly:
@@ -175,7 +233,8 @@ class YahooSource:
         latest = data[-1] if data else None
         return result(self.health, f"yahoo:price:{ticker}", data or None, frequency=frequency,
                       max_age_days=age, observation_date=latest.observation_date if latest else None,
-                      fetched_at=latest.fetched_at if latest else None, as_of=as_of, error=error)
+                      fetched_at=latest.fetched_at if latest else None, as_of=as_of, error=error,
+                      provenance="Yahoo meta 收盘价补齐" if latest and latest.observation_date == filled_day else None)
 
     def fetch_baskets(self, *, as_of: date | None = None, period: str | None = None):
         return {ticker: self.fetch_history(ticker, as_of=as_of, period=period)
