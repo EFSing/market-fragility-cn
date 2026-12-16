@@ -27,7 +27,7 @@ LEGACY_SCHEMA_VERSION = 2
 SUPPORTED_SCHEMA_VERSIONS = (LEGACY_SCHEMA_VERSION, SCHEMA_VERSION)
 TRIGGER_LABELS = {
     "manual": "手动更新", "alert_upgrade": "告警升级加更", "morning_window": "早盘汇总",
-    "evening_window": "晚间更新", "bootstrap": "首次生成", "fixture": "离线演练",
+    "midday_window": "午间汇总", "evening_window": "晚间更新", "bootstrap": "首次生成", "fixture": "离线演练",
     "disabled": "总结已停用", "no_api_key": "未配置总结服务", "peak_hours": "等待低谷时段",
     "unchanged_snapshot": "数据未变", "outside_schedule": "等待汇总窗口", "request_failed": "总结暂不可用",
 }
@@ -444,6 +444,8 @@ def _schedule_slot(dt_bj: datetime) -> tuple[str, str | None]:
     weekday, clock, day = dt_bj.weekday(), dt_bj.time(), dt_bj.date()
     if 1 <= weekday <= 5 and time(8, 5) <= clock < time(8, 30):
         return "morning_window", f"{day}:morning"
+    if 1 <= weekday <= 4 and time(12) <= clock <= time(13, 55):
+        return "midday_window", f"{day}:midday"
     if weekday < 5 and time(22) <= clock <= time(23, 55):
         return "evening_window", f"{day}:evening"
     return "outside_schedule", None
@@ -479,7 +481,11 @@ def decide_refresh(*, enabled: bool, api_key_present: bool, dt_bj: datetime, sna
     if not is_off_peak_beijing(local):
         return RefreshDecision(False, "peak_hours")
     generated = _generated_at(prev)
-    if generated and prev.get("schema_version") == LEGACY_SCHEMA_VERSION and slot is not None:
+    weekend_alert_only = local.weekday() == 6 or (local.weekday() == 5 and local.time() >= time(8, 30))
+    if generated is None and (weekend_alert_only or window == "midday_window"):
+        return RefreshDecision(False, "outside_schedule")
+    if (generated and prev.get("schema_version") == LEGACY_SCHEMA_VERSION
+            and window in {"morning_window", "evening_window"}):
         return RefreshDecision(True, window, slot)
     if generated and prev.get("snapshot_hash") == snapshot_hash:
         return RefreshDecision(False, "unchanged_snapshot")

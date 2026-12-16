@@ -108,6 +108,63 @@ def test_each_scheduled_slot_runs_only_once(day, start, inside, end, trigger, fi
         assert decision(bj(day, final), prev=prior).trigger == trigger
 
 
+@pytest.mark.parametrize("day", range(8, 12))
+@pytest.mark.parametrize("clock", ("12:00", "13:55"))
+def test_midday_requires_changed_morning_snapshot(day, clock):
+    prior = previous(bj(day, "08:15"), slot=f"2026-12-{day:02d}:morning")
+    now = bj(day, clock)
+    verdict = decision(now.astimezone(UTC), prev=prior)
+    assert verdict.refresh and verdict.trigger == "midday_window"
+    assert verdict.slot_key == f"2026-12-{day:02d}:midday"
+    assert not decision(now).refresh
+    for version in (2, 3):
+        assert not decision(now, prev={**prior, "schema_version": version}, snapshot_hash="previous").refresh
+
+
+def test_midday_reuses_cache_before_change_and_after_success(model, tmp_path, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(url)
+        return response()
+
+    monkeypatch.setattr(requests, "post", post)
+    store = StateStore(tmp_path)
+    morning = build_ai_summary(model, store, now=bj(8, "08:15"))
+    cached = build_ai_summary(model, store, now=bj(8))
+    assert cached["status"] == "cached" and store.read("ai-summary") == morning and len(calls) == 1
+    model["as_of"] = "2026-12-08"
+    fresh = build_ai_summary(model, store, now=bj(8, "12:02"))
+    assert fresh["trigger"] == "midday_window" and fresh["trigger_zh"] == "午间汇总"
+    assert valid_public_ai_summary(to_public_ai_summary(fresh))
+    model["as_of"] = "2026-12-09"
+    repeated = build_ai_summary(model, store, now=bj(8, "13:02"))
+    assert repeated["status"] == "cached" and store.read("ai-summary") == fresh and len(calls) == 2
+
+
+@pytest.mark.parametrize("day,clock", [(7, "12:05"), (8, "11:55"), (8, "13:55:01"), (8, "14:05")])
+def test_no_regular_refresh_outside_midday(day, clock):
+    assert not decision(bj(day, clock), prev=previous(bj(day, "08:15"))).refresh
+
+
+@pytest.mark.parametrize("day,clock", [(12, "08:30"), (12, "12:05"), (12, "22:00"),
+                                       (13, "08:15"), (13, "12:05"), (13, "23:55")])
+def test_weekend_after_saturday_morning_requires_confirmed_upgrade(day, clock):
+    now = bj(day, clock)
+    prior = previous(now - timedelta(minutes=30))
+    assert not decision(now).refresh
+    assert not decision(now, chain_severity=1).refresh
+    assert not decision(now, prev=prior).refresh
+    assert not decision(now, prev=prior, snapshot_hash="previous", chain_severity=1).refresh
+    assert not decision(now, prev=previous(now - timedelta(seconds=1799)), chain_severity=1).refresh
+    assert decision(now, prev=prior, chain_severity=1).trigger == "alert_upgrade"
+
+
+def test_saturday_morning_still_runs():
+    assert decision(bj(12, "08:15"), prev=previous(bj(11, "22:00"))).trigger == "morning_window"
+
+
 @pytest.mark.parametrize("which", ("chain_severity", "fsi_severity"))
 def test_alert_upgrade_respects_peak_and_thirty_minute_cooldown(which):
     stress = {which: 2}

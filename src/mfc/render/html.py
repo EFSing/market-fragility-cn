@@ -1924,6 +1924,8 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
             '</section>'
         )
 
+    windows = ("北京时间周二至周六 08:05–08:30、周二至周五 12:00–13:55（仅快照变化时更新）、"
+               "周一至周五 22:00–23:55")
     if status == "unconfigured":
         return (
             '<section class="module ai-summary-panel is-placeholder tone-gray" id="ai-summary" '
@@ -1934,7 +1936,7 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
             '<div class="ai-badges"><span class="micro-tag">待配置密钥</span></div>'
             '</div>'
             '<div class="ai-placeholder-body">'
-            '<p>配置 <code>DEEPSEEK_API_KEY</code> 后，系统按北京时间早盘 08:05–08:30、晚间 22:00–23:55'
+            f'<p>配置 <code>DEEPSEEK_API_KEY</code> 后，系统按{windows}'
             '及告警升级规则生成每日深度白话研报。</p>'
             '<p>研报生成与页面每小时刷新完全解耦、零阻塞；未配置密钥时，全站量化指标与交互图表照常运行。</p>'
             '</div>'
@@ -1945,9 +1947,9 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
     if trigger == "disabled":
         note = "当前构建已暂停 AI 深度研报调用且暂无可沿用的历史报告；重新启用后将在下一个低谷半价窗口自动生成，全站量化数据不受影响。"
     elif trigger in {"peak_hours", "outside_schedule"}:
-        note = "当前暂无历史报告。系统将在下一个汇总窗口（北京时间 08:05–08:30 或 22:00–23:55）自动生成研报。"
+        note = f"当前暂无历史报告。研报更新窗口为{windows}。首次生成可在早盘或晚间窗口进行。"
     else:
-        note = "当前 AI 深度研报暂不可用。系统将在下一个汇总窗口（北京时间 08:05–08:30 或 22:00–23:55）自动重试。"
+        note = f"当前 AI 深度研报暂不可用。系统将在符合条件时自动重试。研报更新窗口为{windows}。"
 
     return (
         '<section class="module ai-summary-panel is-placeholder tone-gray" id="ai-summary" '
