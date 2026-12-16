@@ -627,6 +627,7 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
     assert "tone-gray" in unavail_ai["class"]
     assert "等待低谷时段" in unavail_ai.get_text()
     assert "08:05–08:30" in unavail_ai.get_text()
+    assert "周二至周五 12:00–13:55" in unavail_ai.get_text()
     assert not re.search(r"\b(?:None|undefined|null)\b", unavail_ai.get_text(" ", strip=True))
 
 

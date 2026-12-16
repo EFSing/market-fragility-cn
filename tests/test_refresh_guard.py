@@ -117,7 +117,8 @@ def test_vps_files_use_lf_and_requested_unit_limits():
                     "EnvironmentFile=-/etc/market-fragility-cn.env"):
         assert setting in service
     timer = (root / "market-fragility-cn.timer").read_text(encoding="utf-8")
-    for setting in ("OnCalendar=hourly", "RandomizedDelaySec=120", "Persistent=true"):
+    for setting in ("OnCalendar=hourly", "OnCalendar=Tue..Sat *-*-* 08:10:00 Asia/Shanghai",
+                    "RandomizedDelaySec=120", "Persistent=true"):
         assert setting in timer
     hourly = (root / "run-hourly.sh").read_text(encoding="utf-8")
     assert '--ai-summary-output "$work/ai-summary.json"' in hourly

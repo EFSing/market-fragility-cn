@@ -40,7 +40,9 @@ AI 总结也从 `/etc/market-fragility-cn.env` 读取可选配置。
 - `DEEPSEEK_MODEL` 默认使用 `deepseek-reasoner`。
 - `MFCN_AI_SUMMARY_ENABLED` 默认 `1`，设为 `0` 时仅读取已有报告。
 
-调度按北京时间运行。周二至周六的早盘汇总窗口为 08:05–08:30（08:30 截止），定时器在 08:10 补跑一次构建。工作日 09:00–12:00 和 14:00–18:00 跳过 API 调用。公开 `ai-summary.json` 随页面发布，调度状态存于 `$DATA_DIR/ai-summary.json`。
+调度按北京时间运行。周二至周六 08:05–08:30（不含 08:30）早盘汇总，08:10 补跑一次构建。周二至周五 12:00–13:55 午间汇总由整点构建覆盖，仅当已有研报的快照哈希发生变化时更新，同一窗口最多常规更新一次。周一至周五 22:00–23:55 晚间更新。工作日 09:00–12:00 和 14:00–18:00 跳过 API 调用。
+
+周六 08:30 起至周日结束，仅在快照变化、风险告警升级且距上次生成至少 30 分钟时加更，无缓存时不自动生成。公开 `ai-summary.json` 随页面发布，调度状态存于 `$DATA_DIR/ai-summary.json`。
 
 ~~~bash
 sudo install -m 0644 deploy/vps/market-fragility-cn.{service,timer} /etc/systemd/system/
