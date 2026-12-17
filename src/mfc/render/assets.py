@@ -1630,6 +1630,12 @@ main { padding-bottom: 56px; }
   color: var(--accent);
   border-color: var(--accent-border);
 }
+.micro-tag.is-pending {
+  background: #f1f5f9;
+  color: #64748b;
+  border-color: #cbd5e1;
+  font-weight: 550;
+}
 .micro-tag.is-warn {
   background: #fffbeb;
   color: #b45309;
@@ -1775,6 +1781,15 @@ main { padding-bottom: 56px; }
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: #115e59;
+}
+.health-freshness-legend {
+  line-height: 1.65;
+  font-size: 0.8rem;
+  color: var(--text-body);
+}
+.health-freshness-legend .micro-tag {
+  margin: 0 3px;
+  vertical-align: baseline;
 }
 .ai-summary-panel .snapshot-notice {
   margin: 0 0 12px;
