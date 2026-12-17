@@ -13,7 +13,7 @@ from .content.explainers import (
     SIGNAL_STATES, STAGE_STATES, WHAT_TO_WATCH, explain_metric, explain_stage,
     explain_yield_curve_card, format_value, key_takeaway, state_label, takeaway_context,
 )
-from .freshness import market_lag_days
+from .freshness import FreshnessCadence, assess_market_lag
 from .metrics._inputs import indicator
 from .metrics.conditions import EFFECTIVE_YIELDS, FUNDING_RATES, FUNDING_VOLUMES, OAS_IDS, RATE_IDS
 from .metrics.crowding import CFTC_CLASS_NAMES, CFTC_MARKET_NAMES
@@ -137,18 +137,37 @@ def _issue_label(row):
     return "超过鲜度门槛" if row.status == SourceStatus.STALE else ""
 
 
+def _source_freshness_cadence(key: str, frequency: str) -> FreshnessCadence | None:
+    if not frequency.startswith(("Daily", "日频")):
+        return None
+    provider, _, ident = key.partition(":")
+    if provider == "fred":
+        spec = CATALOG.get(ident)
+        if ident == "IOER" or (spec is not None and (spec.discontinued_after is not None or spec.batch_lagged)):
+            return None
+        return "t_plus_1"
+    if provider in {"nyfed", "treasury", "ssga"} or key in {"fed:iorb", "cboe:VIX"}:
+        return "t_plus_1"
+    return "same_day"
+
+
 def _health_table(health, market_close_date):
     rows = []
     for key, row in sorted(health.items()):
-        daily = row.frequency.startswith(("Daily", "日频"))
-        days = market_lag_days(row.observation_date, market_close_date) if daily and key != "fred:IOER" else None
+        cadence = _source_freshness_cadence(key, row.frequency)
+        assessment = assess_market_lag(row.observation_date, market_close_date, cadence=cadence)
         rows.append({
             "id": key, "name_zh": _source_label(key), "status": row.status.value,
             "status_zh": row.status.label_zh, "color": _COLORS[row.status],
             "observation_date": row.observation_date, "fetched_at": row.fetched_at,
             "checked_at": row.checked_at, "delay_days": row.delay_days,
             "provenance": row.provenance,
-            "lag_calendar_days": days, "lagging_market_close": bool(days),
+            "lag_calendar_days": assessment.lag_calendar_days,
+            "lag_business_days": assessment.lag_business_days,
+            "lagging_market_close": assessment.lagging_market_close,
+            "freshness_tier": assessment.freshness_tier,
+            "freshness_cadence": assessment.freshness_cadence,
+            "lag_calendar_noise_skipped": assessment.lag_calendar_noise_skipped,
             # 采集异常详情保留在本地健康状态中。
             "issue_zh": _issue_label(row), "diagnostic": None,
         })
@@ -234,20 +253,38 @@ def build_view_model(
     charts = build_charts(metrics, inputs)
     modules = []
     close = metrics.market_close_date
-    daily_cards = {"FSI", "funding_price", "NYFED_REPO", "funding_locus", "secured_median", "repo_tail",
-                   "HY_IG", "CCC_BB", "CP_TBILL", "TBILL_SOFR", "DGS2_VOL", "DGS10_VOL",
-                   "vix_inversion", "sector_correlation"}
-    daily_modules = {"spy-concentration", "ai-breadth", "market-tape", "dealer-gex", "dark-pool-dix", CREDIT_ID, AI_ID}
+    t_plus_1_cards = {"FSI", "funding_price", "NYFED_REPO", "funding_locus", "secured_median", "repo_tail",
+                      "HY_IG", "CCC_BB", "CP_TBILL", "TBILL_SOFR", "DGS2_VOL", "DGS10_VOL"}
+    same_day_cards = {"vix_inversion", "sector_correlation"}
+    t_plus_1_modules = {"spy-concentration"}
+    same_day_modules = {"ai-breadth", "market-tape", "dealer-gex", "dark-pool-dix", CREDIT_ID, AI_ID}
 
     def module(id, section, title, title_en, cards=(), chart_ids=(), **data):
         serialized = [item if isinstance(item, dict) else _card(item, health) for item in cards]
         for card in serialized:
             key = card["id"]
             spec = CATALOG.get(key)
-            daily = (id in daily_modules or key in daily_cards or card.get("mixed_cadence")
-                     or spec and spec.frequency.startswith("Daily") and not spec.discontinued_after)
-            days = market_lag_days(card["observation_date"], close) if daily else None
-            card.update(lag_calendar_days=days, lagging_market_close=bool(days))
+            if id in same_day_modules or key in same_day_cards:
+                cadence: FreshnessCadence | None = "same_day"
+            elif (id in t_plus_1_modules or key in t_plus_1_cards or card.get("mixed_cadence")
+                  or spec and spec.frequency.startswith("Daily") and not spec.discontinued_after and not spec.batch_lagged):
+                cadence = "t_plus_1"
+            else:
+                cadence = None
+            assessment = assess_market_lag(
+                card["observation_date"], close,
+                cadence=cadence,
+                exclude_calendar_noise=(key == "funding_price"),
+                calendar_noise=metrics.funding.calendar_noise.keys() if key == "funding_price" else (),
+            )
+            card.update(
+                lag_calendar_days=assessment.lag_calendar_days,
+                lag_business_days=assessment.lag_business_days,
+                lagging_market_close=assessment.lagging_market_close,
+                freshness_tier=assessment.freshness_tier,
+                freshness_cadence=assessment.freshness_cadence,
+                lag_calendar_noise_skipped=assessment.lag_calendar_noise_skipped,
+            )
         item = {"id": id, "section": section, "title_zh": title, "title_en": title_en,
                 "cards": serialized, "chart_ids": tuple(chart_ids), "data": data, "market_close_date": close}
         modules.append(item)
@@ -329,8 +366,14 @@ def build_view_model(
                effective_yields=anchors if head.id == CREDIT_ID else [], **counts)
         lines.append({"target": head.id, "name_zh": head.name_zh, "name_en": head.name_en,
                       "state_zh": headline["state_zh"], "color": headline["color"], "summary": display,
+                      "observation_date": headline["observation_date"],
                       "lagging_market_close": headline["lagging_market_close"],
-                      "lag_calendar_days": headline["lag_calendar_days"], "partial": bool(counts["missing"])})
+                      "lag_calendar_days": headline["lag_calendar_days"],
+                      "lag_business_days": headline["lag_business_days"],
+                      "freshness_tier": headline["freshness_tier"],
+                      "freshness_cadence": headline["freshness_cadence"],
+                      "lag_calendar_noise_skipped": headline["lag_calendar_noise_skipped"],
+                      "partial": bool(counts["missing"])})
     module("parallel-overview", "overview", "三线并行风险总览", "Risk Overview", lines=lines)
     rate_order = (*RATE_IDS, "DGS10_VOL", "DGS2_VOL")
     rates_mod = module("rates", "conditions", "利率与期限溢价", "Rates & Term Premium",

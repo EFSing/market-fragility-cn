@@ -188,10 +188,38 @@ def _badge(label: str, color: str) -> str:
 
 
 def _lag_badge(row: Mapping) -> str:
-    if not row.get("lagging_market_close"):
+    tier = row.get("freshness_tier")
+    if tier is None:
+        if not row.get("lagging_market_close"):
+            return ""
+        tier = "warn"
+    if tier == "normal":
         return ""
-    return (f'<span class="micro-tag is-warn" title="观测日落后美股基准收盘日 '
-            f'{_e(row.get("lag_calendar_days"))} 个日历日">前日读数·待补验</span>')
+    obs = row.get("observation_date")
+    obs_prefix = f"观测日 {obs}，" if obs else ""
+    cal_days = row.get("lag_calendar_days")
+    biz_days = row.get("lag_business_days")
+    cadence = row.get("freshness_cadence")
+    if tier == "pending":
+        if row.get("lag_calendar_noise_skipped"):
+            label = "避日历日·T-1"
+            tip = (f"{obs_prefix}已按口径剔除日历噪点日（税期/月末等），"
+                   f"相对美股收盘仅差 {biz_days} 个常规交易日，属官方 T+1 常规发布窗口")
+        elif biz_days == 0:
+            label = "T-1 口径·待官源"
+            tip = f"{obs_prefix}美股基准收盘日适逢美国联邦假日，属官方常规发布窗口"
+        else:
+            label = "T-1 口径·待官源"
+            days_txt = biz_days if biz_days is not None else 1
+            tip = f"{obs_prefix}落后美股收盘 {days_txt} 个交易日，属官方 T+1 常规发布窗口"
+        return f'<span class="micro-tag is-pending" title="{_e(tip)}">{label}</span>'
+    if cadence == "same_day" and biz_days is not None:
+        tip = f"{obs_prefix}落后美股基准收盘日 {cal_days} 个日历日（{biz_days} 个交易日），行情源应同日更新，请留意补验"
+    elif cadence == "t_plus_1" and biz_days is not None:
+        tip = f"{obs_prefix}落后美股基准收盘日 {biz_days} 个交易日（{cal_days} 个日历日），超出官方 T+1 常规发布窗口，请留意补验"
+    else:
+        tip = f"观测日落后美股基准收盘日 {cal_days} 个日历日"
+    return f'<span class="micro-tag is-warn" title="{_e(tip)}">前日读数·待补验</span>'
 
 
 def _explainer_block(what: str, current: str, color: str) -> str:
@@ -2200,7 +2228,7 @@ def _render_health_section(health: Mapping) -> str:
             f'<tr data-health-status="{_e(status)}">'
             + _td("数据来源", f'<strong>{_e(row.get("name_zh", row.get("id", "")))}</strong><span class="identity">{_e(row.get("id", ""))}</span>')
             + _td("状态", _badge(status_zh, color))
-            + _td("最新观测日", _e(row.get("observation_date") or "—") + _lag_badge(row))
+            + _td("最新观测日", f'{_e(row.get("observation_date") or "—")} {_lag_badge(row)}'.rstrip())
             + _td("延迟天数", _e(delay_txt), cls="num")
             + _td("状态说明", _e(issue_txt))
             + "</tr>"
@@ -2213,7 +2241,15 @@ def _render_health_section(health: Mapping) -> str:
         f'<tr id="health-empty-row"{empty_hidden}><td colspan="5" class="empty-row">当前筛选条件下暂无数据来源记录</td></tr>'
         "</tbody></table></div>"
     )
-    return _module_shell("data-health", "数据采集源健康与鲜度表", stats_html + toolbar + table_html,
+    legend_html = (
+        '<div class="info-strip health-freshness-legend">'
+        '<span><strong>鲜度标签说明：</strong>'
+        '<span class="micro-tag is-pending">T-1 口径·待官源</span> 表示官方/机构日频源处于正常 T+1 发布窗口'
+        '（或 <span class="micro-tag is-pending">避日历日·T-1</span> 已按口径剔除税期/月末噪点）；'
+        '<span class="micro-tag is-warn">前日读数·待补验</span> 表示行情源未同日更新或官方源超出常规发布窗口，需留意补验。'
+        '</span></div>'
+    )
+    return _module_shell("data-health", "数据采集源健康与鲜度表", stats_html + legend_html + toolbar + table_html,
                          title_en="Data Source Health & Freshness",
                          subtitle="实时透明披露每一路官方与公开接口的鲜度状态，发生缓存回退或延迟时一目了然")
 

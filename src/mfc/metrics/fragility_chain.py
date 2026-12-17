@@ -2,7 +2,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from enum import StrEnum
 
-from mfc.freshness import market_lag_days
+from mfc.freshness import assess_market_lag
 from mfc.models import SeriesPoint, SourceStatus
 from mfc.state_store import StateStore
 
@@ -46,6 +46,10 @@ class ChainSignal:
     reason: str
     lagging_market_close: bool = False
     lag_calendar_days: int | None = None
+    lag_business_days: int | None = None
+    freshness_tier: str = "normal"
+    freshness_cadence: str | None = None
+    lag_calendar_noise_skipped: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,15 +210,36 @@ def compute_fragility_chain(
         _signal("spy_volume", "SPY 下跌放量", "SPY down on high volume",
                 spy.details.get("down_on_high_volume") if spy.available else None, (spy,), "SPY 下跌且量比 ≥1.5"),
     )
-    def daily(signals):
+    non_daily_signals = {"discount", "dollar_z"}
+
+    def daily(signals, *, cadence):
         rows = []
         for item in signals:
-            days = market_lag_days(item.observation_date, market_close_date) if item.id != "discount" else None
-            rows.append(replace(item, lag_calendar_days=days, lagging_market_close=bool(days)))
+            item_cadence = None if item.id in non_daily_signals else cadence
+            assessment = assess_market_lag(
+                item.observation_date, market_close_date,
+                cadence=item_cadence,
+                exclude_calendar_noise=(item.id == "sofr"),
+                calendar_noise=funding.calendar_noise.keys() if item.id == "sofr" else (),
+            )
+            rows.append(replace(
+                item,
+                lag_calendar_days=assessment.lag_calendar_days,
+                lag_business_days=assessment.lag_business_days,
+                lagging_market_close=assessment.lagging_market_close,
+                freshness_tier=assessment.freshness_tier,
+                freshness_cadence=assessment.freshness_cadence,
+                lag_calendar_noise_skipped=assessment.lag_calendar_noise_skipped,
+            ))
         return rows
 
-    stages = (_stage(0, zero), _stage(1, daily(one)), _stage(2, daily(two), daily(hard)),
-              _stage(3, daily(three)), _stage(4, daily(four)))
+    stages = (
+        _stage(0, zero),
+        _stage(1, daily(one, cadence="t_plus_1")),
+        _stage(2, daily(two, cadence="t_plus_1"), daily(hard, cadence="t_plus_1")),
+        _stage(3, daily(three, cadence="t_plus_1")),
+        _stage(4, daily(four, cadence="same_day")),
+    )
     confirmed = tuple(stage.status == StageStatus.CONFIRMED for stage in stages)
     state = _chain_level(confirmed)
     possible = tuple(yes or stage.on_count + len(stage.signals) - stage.evaluable_count >= 2
