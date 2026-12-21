@@ -43,9 +43,16 @@ AI 总结也从 `/etc/market-fragility-cn.env` 读取可选配置。
 - `DEEPSEEK_MODEL` 默认使用 `deepseek-reasoner`。
 - `MFCN_AI_SUMMARY_ENABLED` 默认 `1`，设为 `0` 时仅读取已有报告。
 
-调度按北京时间运行。周二至周六 08:05–08:30（不含 08:30）早盘汇总，08:10 补跑一次构建。周二至周五 12:00–13:55 午间汇总由整点构建覆盖，仅当已有研报的快照哈希发生变化时更新，同一窗口最多常规更新一次。周一至周五 22:00–23:55 晚间更新。工作日 09:00–12:00 和 14:00–18:00 跳过 API 调用。
+调度采用**低谷时段硬门禁 + 实质变化触发 + 防抖护栏**机制（按北京时间运行，不再限制固定早/午/晚窄窗口）：
 
-周六 08:30 起至周日结束，仅在快照变化、风险告警升级且距上次生成至少 30 分钟时加更，无缓存时不自动生成。公开 `ai-summary.json` 随页面发布，调度状态存于 `$DATA_DIR/ai-summary.json`。
+- **低谷硬门禁**：工作日 `00:00–09:00`、`12:00–14:00`、`18:00–24:00` 及周末全天为低谷；工作日 `09:00–12:00` 与 `14:00–18:00` 一律跳过（返回 `peak_hours`），仅 `--force-ai-summary` 可手动突破。
+- **四类实质变化触发**（剔除 `as_of`、日历倒计时及微幅噪音，满足任一即可）：
+  1. **核心状态切换**：`fsi`、`fragility_chain`（含阶段）、`corporate_private_credit`、`ai_capex_sensitivity`、`lpi_regime`、`funding_pressure`、`yield_curve_2y10y` 任一变化（双向）。其中前四项主线**升级进入 `elevated` / `stress` / `confirmed`**（严格高于基准）走 `alert_upgrade` 快车道，其余记为 `status_change`。
+  2. **关键指标显著跳动 / 显著异常清单变化**：`|ΔFSI| >= 0.25`、`|ΔLPI| >= 0.15`、`|ΔVIX| >= 1.5`、`|ΔHY OAS| >= 10 bp`、`|ΔSOFR-IORB| >= 5 bp`、`|Δ10Y-2Y| >= 8 bp`、`|ΔDIX| >= 2.0 个百分点`（`metric_shift`），或 `notable_indicators` 集合新增/消退（`notable_change`）。
+  3. **数据底座大幅修复**：降级源（`cached + stale + unavailable`）总数较基准减少 `>= 5` 个（`data_recovery`）。
+  4. **新交易日收盘**：`market_close_date` 严格推进（`new_market_close`），保证每个美股交易日收盘后至少刷新一次；周末及休市日不推进则零调用。
+- **防抖冷却与单日上限**：`alert_upgrade` 冷却 `30 分钟`，其余触发冷却 `3 小时`；按北京时间自然日硬上限 `4 次/天`（`daily_limit_reached`）。
+- **状态与旧缓存兼容**：公开 `ai-summary.json` 随页面发布；调度基准 `trigger_baseline` 与生成历史 `generation_history_bj`（保留最近 48 小时或 10 条）仅存于 VPS 本地 `$DATA_DIR/ai-summary.json`。缺失 `trigger_baseline` 的旧缓存在低谷且快照变化/收盘推进并满足冷却上限时以 `baseline_init` 平滑初始化；冷启动在低谷时段以 `initial_report` 生成。
 
 ~~~bash
 sudo install -m 0644 deploy/vps/market-fragility-cn.{service,timer} /etc/systemd/system/

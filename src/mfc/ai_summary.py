@@ -26,10 +26,53 @@ SCHEMA_VERSION = 3
 LEGACY_SCHEMA_VERSION = 2
 SUPPORTED_SCHEMA_VERSIONS = (LEGACY_SCHEMA_VERSION, SCHEMA_VERSION)
 TRIGGER_LABELS = {
-    "manual": "手动更新", "alert_upgrade": "告警升级加更", "morning_window": "早盘汇总",
-    "midday_window": "午间汇总", "evening_window": "晚间更新", "bootstrap": "首次生成", "fixture": "离线演练",
-    "disabled": "总结已停用", "no_api_key": "未配置总结服务", "peak_hours": "等待低谷时段",
-    "unchanged_snapshot": "数据未变", "outside_schedule": "等待汇总窗口", "request_failed": "总结暂不可用",
+    "manual": "手动更新",
+    "alert_upgrade": "风险升级",
+    "status_change": "状态变化",
+    "metric_shift": "指标显著变动",
+    "notable_change": "显著异常清单变化",
+    "data_recovery": "数据源大幅恢复",
+    "new_market_close": "新交易日收盘",
+    "baseline_init": "基线初始化",
+    "initial_report": "首次生成",
+    "fixture": "离线演练",
+    "no_material_change": "无实质变化",
+    "cooldown_active": "冷却中",
+    "daily_limit_reached": "今日已达上限",
+    "peak_hours": "高峰时段跳过",
+    "disabled": "总结已停用",
+    "no_api_key": "未配置总结服务",
+    "request_failed": "总结暂不可用",
+    # 旧版缓存兼容显示
+    "morning_window": "早盘汇总",
+    "midday_window": "午间汇总",
+    "evening_window": "晚间更新",
+    "bootstrap": "首次生成",
+    "unchanged_snapshot": "数据未变",
+    "outside_schedule": "等待汇总窗口",
+}
+OFF_PEAK_COOLDOWN = timedelta(hours=3)
+ALERT_UPGRADE_COOLDOWN = timedelta(minutes=30)
+DAILY_AUTO_LIMIT = 4
+HISTORY_RETENTION_HOURS = 48
+HISTORY_MAX_ITEMS = 10
+DATA_RECOVERY_DELTA = 5
+UPGRADE_TRACKS = ("fsi", "fragility_chain", "corporate_private_credit", "ai_capex_sensitivity")
+UPGRADE_STATES = frozenset({"elevated", "stress", "confirmed"})
+# 指标阈值与源码单位严格对齐：
+# - fsi / lpi: 0–100 分；vix: 指数点；
+# - hy_oas_bp (BAMLH0A0HYM2): 基点 bp（fred_catalog SPREAD ×100）；
+# - sofr_iorb_bp (funding_detail.SOFR.value): 基点 bp（conditions.spread factor=100）；
+# - t10y2y_bp (yield_curve_2y10y.spread_bp): 基点 bp（fred_catalog SPREAD ×100）；
+# - dix_pct (dark_pool_and_equity.DIX.value): 百分数 %（如 43.8 表示 43.8%）。
+METRIC_THRESHOLDS = {
+    "fsi": 0.25,
+    "lpi": 0.15,
+    "vix": 1.5,
+    "hy_oas_bp": 10.0,
+    "sofr_iorb_bp": 5.0,
+    "t10y2y_bp": 8.0,
+    "dix_pct": 2.0,
 }
 LEGACY_REPORT_FIELDS = ("tone", "regime_label", "regime_tilt", "verdict_tag", "stance_zh", "headline",
                         "sections", "downgrade_conditions", "upgrade_conditions", "data_caveats")
@@ -440,15 +483,175 @@ def is_off_peak_beijing(dt_bj: datetime) -> bool:
     return local.weekday() >= 5 or not (time(9) <= clock < time(12) or time(14) <= clock < time(18))
 
 
-def _schedule_slot(dt_bj: datetime) -> tuple[str, str | None]:
-    weekday, clock, day = dt_bj.weekday(), dt_bj.time(), dt_bj.date()
-    if 1 <= weekday <= 5 and time(8, 5) <= clock < time(8, 30):
-        return "morning_window", f"{day}:morning"
-    if 1 <= weekday <= 4 and time(12) <= clock <= time(13, 55):
-        return "midday_window", f"{day}:midday"
-    if weekday < 5 and time(22) <= clock <= time(23, 55):
-        return "evening_window", f"{day}:evening"
-    return "outside_schedule", None
+def _iso_date(value) -> date | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _metric_value(value) -> float | None:
+    return float(value) if _number(value) else None
+
+
+def _funding_pressure_state(snapshot: dict) -> str | None:
+    fp = snapshot.get("funding_pressure")
+    if not isinstance(fp, dict):
+        return None
+    count = fp.get("active_count")
+    if type(count) is int and 0 <= count <= 3:
+        return ("normal", "watch", "elevated", "stress")[count]
+    return None
+
+
+def _extract_stages(snapshot: dict) -> dict[str, str]:
+    fc = snapshot.get("fragility_chain")
+    if not isinstance(fc, dict):
+        return {}
+    stages = {}
+    for stage in fc.get("stages") or ():
+        if isinstance(stage, dict) and stage.get("index") is not None and isinstance(stage.get("status"), str):
+            stages[str(stage["index"])] = stage["status"]
+    return dict(sorted(stages.items()))
+
+
+def extract_trigger_baseline(snapshot: dict) -> dict:
+    """提取用于实质变化判定的精简基准，剔除时钟与日历噪音。"""
+    fsi = snapshot.get("fsi") if isinstance(snapshot.get("fsi"), dict) else {}
+    chain = snapshot.get("fragility_chain") if isinstance(snapshot.get("fragility_chain"), dict) else {}
+    credit = snapshot.get("corporate_private_credit") if isinstance(snapshot.get("corporate_private_credit"), dict) else {}
+    ai = snapshot.get("ai_capex_sensitivity") if isinstance(snapshot.get("ai_capex_sensitivity"), dict) else {}
+    lpi = snapshot.get("lpi") if isinstance(snapshot.get("lpi"), dict) else {}
+    lpi_clock = snapshot.get("lpi_regime_clock") if isinstance(snapshot.get("lpi_regime_clock"), dict) else {}
+    yc = snapshot.get("yield_curve_2y10y") if isinstance(snapshot.get("yield_curve_2y10y"), dict) else {}
+    funding_detail = snapshot.get("funding_detail") if isinstance(snapshot.get("funding_detail"), dict) else {}
+    credit_rates = snapshot.get("credit_and_rates_always") if isinstance(snapshot.get("credit_and_rates_always"), dict) else {}
+    equity = snapshot.get("dark_pool_and_equity") if isinstance(snapshot.get("dark_pool_and_equity"), dict) else {}
+    dark_pool = snapshot.get("dark_pool") if isinstance(snapshot.get("dark_pool"), dict) else {}
+
+    sofr_raw = (funding_detail.get("SOFR") or {}).get("value") if isinstance(funding_detail.get("SOFR"), dict) else None
+    if not _number(sofr_raw):
+        recent = funding_detail.get("recent_10d") or ()
+        if recent and isinstance(recent[-1], (list, tuple)) and len(recent[-1]) >= 2:
+            sofr_raw = recent[-1][1]
+
+    dix_raw = (equity.get("DIX") or {}).get("value") if isinstance(equity.get("DIX"), dict) else None
+    if not _number(dix_raw) and isinstance(dark_pool.get("DIX"), dict):
+        dix_raw = dark_pool["DIX"].get("value")
+
+    t10y2y_raw = yc.get("spread_bp")
+    if not _number(t10y2y_raw) and isinstance(credit_rates.get("T10Y2Y"), dict):
+        t10y2y_raw = credit_rates["T10Y2Y"].get("value")
+
+    hy_oas_raw = (credit_rates.get("BAMLH0A0HYM2") or {}).get("value") if isinstance(credit_rates.get("BAMLH0A0HYM2"), dict) else None
+    vix_raw = (equity.get("vix_term_structure") or {}).get("VIX") if isinstance(equity.get("vix_term_structure"), dict) else None
+
+    statuses = {
+        "fsi": fsi.get("state"),
+        "fragility_chain": chain.get("state"),
+        "fragility_chain_stages": _extract_stages(snapshot),
+        "corporate_private_credit": credit.get("state"),
+        "ai_capex_sensitivity": ai.get("state"),
+        "lpi_regime": lpi_clock.get("quadrant_zh"),
+        "funding_pressure": _funding_pressure_state(snapshot),
+        "yield_curve_2y10y": yc.get("status"),
+    }
+    metrics = {
+        "fsi": _metric_value(fsi.get("value")),
+        "lpi": _metric_value(lpi.get("value")),
+        "vix": _metric_value(vix_raw),
+        "hy_oas_bp": _metric_value(hy_oas_raw),
+        "sofr_iorb_bp": _metric_value(sofr_raw),
+        "t10y2y_bp": _metric_value(t10y2y_raw),
+        "dix_pct": _metric_value(dix_raw),
+    }
+    notable = sorted({
+        str(item["id"])
+        for item in (snapshot.get("notable_indicators") or ())
+        if isinstance(item, dict) and item.get("id")
+    })
+    health_summary = snapshot.get("health_summary") if isinstance(snapshot.get("health_summary"), dict) else {}
+    counts = health_summary.get("status_counts")
+    degraded = None
+    if isinstance(counts, dict) and any(k in counts for k in ("cached", "stale", "unavailable")):
+        degraded = sum(int(counts.get(k)) for k in ("cached", "stale", "unavailable")
+                       if _number(counts.get(k)))
+    return {
+        "market_close_date": snapshot.get("market_close_date"),
+        "statuses": statuses,
+        "metrics": metrics,
+        "notable_indicators": notable,
+        "degraded_count": degraded,
+    }
+
+
+def _generation_history(record: dict | None) -> list[datetime]:
+    raw = (record or {}).get("generation_history_bj")
+    if not isinstance(raw, list):
+        return []
+    items = []
+    for entry in raw:
+        if not isinstance(entry, str):
+            continue
+        try:
+            ts = datetime.fromisoformat(entry)
+        except ValueError:
+            continue
+        if ts.utcoffset() is not None:
+            items.append(ts.astimezone(BEIJING))
+    return sorted(items)
+
+
+def _update_generation_history(prev: dict | None, generated_bj: datetime) -> list[str]:
+    cutoff = generated_bj - timedelta(hours=HISTORY_RETENTION_HOURS)
+    combined = sorted(ts for ts in (*_generation_history(prev), _beijing(generated_bj)) if ts >= cutoff)
+    return [ts.isoformat(timespec="seconds") for ts in combined[-HISTORY_MAX_ITEMS:]]
+
+
+def _daily_generation_count(record: dict | None, history: list[datetime], local: datetime,
+                            last_generated: datetime | None) -> int:
+    today = local.date()
+    if isinstance((record or {}).get("generation_history_bj"), list):
+        return sum(ts.date() == today for ts in history)
+    return 1 if last_generated is not None and last_generated.date() == today else 0
+
+
+def _classify_material_change(current: dict, previous: dict) -> str | None:
+    cur_statuses = current.get("statuses") if isinstance(current.get("statuses"), dict) else {}
+    prev_statuses = previous.get("statuses") if isinstance(previous.get("statuses"), dict) else {}
+    for key in UPGRADE_TRACKS:
+        cur_state = cur_statuses.get(key)
+        prev_state = prev_statuses.get(key)
+        cur_sev = SEVERITY.get(cur_state, -1)
+        prev_sev = SEVERITY.get(prev_state, -1)
+        if cur_state in UPGRADE_STATES and cur_sev > max(0, prev_sev):
+            return "alert_upgrade"
+    for key in ("fsi", "fragility_chain", "fragility_chain_stages", "corporate_private_credit",
+                "ai_capex_sensitivity", "lpi_regime", "funding_pressure", "yield_curve_2y10y"):
+        if cur_statuses.get(key) != prev_statuses.get(key):
+            return "status_change"
+    cur_metrics = current.get("metrics") if isinstance(current.get("metrics"), dict) else {}
+    prev_metrics = previous.get("metrics") if isinstance(previous.get("metrics"), dict) else {}
+    for key, threshold in METRIC_THRESHOLDS.items():
+        cur_val, prev_val = cur_metrics.get(key), prev_metrics.get(key)
+        if _number(cur_val) and _number(prev_val) and abs(cur_val - prev_val) >= threshold - 1e-9:
+            return "metric_shift"
+    cur_notable = sorted(set(current.get("notable_indicators") or ()))
+    prev_notable = sorted(set(previous.get("notable_indicators") or ()))
+    if cur_notable != prev_notable:
+        return "notable_change"
+    cur_degraded = current.get("degraded_count")
+    prev_degraded = previous.get("degraded_count")
+    if (_number(cur_degraded) and _number(prev_degraded)
+            and prev_degraded - cur_degraded >= DATA_RECOVERY_DELTA):
+        return "data_recovery"
+    cur_close = _iso_date(current.get("market_close_date"))
+    prev_close = _iso_date(previous.get("market_close_date"))
+    if cur_close is not None and prev_close is not None and cur_close > prev_close:
+        return "new_market_close"
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -467,38 +670,49 @@ def _generated_at(record: dict | None) -> datetime | None:
 
 
 def decide_refresh(*, enabled: bool, api_key_present: bool, dt_bj: datetime, snapshot_hash: str,
-                   chain_severity: int, fsi_severity: int, prev: dict | None = None,
-                   force: bool = False) -> RefreshDecision:
+                   chain_severity: int = 0, fsi_severity: int = 0, prev: dict | None = None,
+                   force: bool = False, baseline: dict | None = None) -> RefreshDecision:
     if not enabled:
         return RefreshDecision(False, "disabled")
     if not api_key_present:
         return RefreshDecision(False, "no_api_key")
     local = _beijing(dt_bj)
-    window, slot = _schedule_slot(local)
     previous_slot = prev.get("slot_key") if prev else None
     if force:
-        return RefreshDecision(True, "manual", slot or previous_slot)
+        return RefreshDecision(True, "manual", previous_slot)
     if not is_off_peak_beijing(local):
         return RefreshDecision(False, "peak_hours")
     generated = _generated_at(prev)
-    weekend_alert_only = local.weekday() == 6 or (local.weekday() == 5 and local.time() >= time(8, 30))
-    if generated is None and (weekend_alert_only or window == "midday_window"):
-        return RefreshDecision(False, "outside_schedule")
-    if (generated and prev.get("schema_version") == LEGACY_SCHEMA_VERSION
-            and window in {"morning_window", "evening_window"}):
-        return RefreshDecision(True, window, slot)
-    if generated and prev.get("snapshot_hash") == snapshot_hash:
-        return RefreshDecision(False, "unchanged_snapshot")
-    old_chain, old_fsi = (prev.get("chain_severity", 0), prev.get("fsi_severity", 0)) if generated else (0, 0)
-    upgrade = (chain_severity >= 1 and chain_severity > max(0, old_chain)
-               or fsi_severity >= 1 and fsi_severity > max(0, old_fsi))
-    if upgrade and (generated is None or local - generated >= timedelta(minutes=30)):
-        return RefreshDecision(True, "alert_upgrade", slot or previous_slot)
-    if slot is not None and slot != previous_slot:
-        return RefreshDecision(True, window, slot)
-    if generated is None:
-        return RefreshDecision(True, "bootstrap")
-    return RefreshDecision(False, "outside_schedule")
+    history = _generation_history(prev)
+    last_generated = max((generated.astimezone(BEIJING) if generated else None,
+                          history[-1] if history else None),
+                         key=lambda ts: ts or datetime.min.replace(tzinfo=BEIJING))
+    daily_count = _daily_generation_count(prev, history, local, last_generated)
+    if daily_count >= DAILY_AUTO_LIMIT:
+        return RefreshDecision(False, "daily_limit_reached")
+    if last_generated is None:
+        return RefreshDecision(True, "initial_report")
+    current_baseline = baseline if isinstance(baseline, dict) else {}
+    prev_baseline = prev.get("trigger_baseline") if isinstance(prev, dict) else None
+    if not isinstance(prev_baseline, dict):
+        cur_close = _iso_date(current_baseline.get("market_close_date"))
+        legacy_as_of = _iso_date(prev.get("as_of") if isinstance(prev, dict) else None)
+        legacy_changed = (
+            prev.get("snapshot_hash") != snapshot_hash
+            or (cur_close is not None and legacy_as_of is not None and cur_close > legacy_as_of)
+        )
+        if not legacy_changed:
+            return RefreshDecision(False, "no_material_change")
+        if local - last_generated < OFF_PEAK_COOLDOWN:
+            return RefreshDecision(False, "cooldown_active")
+        return RefreshDecision(True, "baseline_init")
+    reason = _classify_material_change(current_baseline, prev_baseline)
+    if reason is None:
+        return RefreshDecision(False, "no_material_change")
+    cooldown = ALERT_UPGRADE_COOLDOWN if reason == "alert_upgrade" else OFF_PEAK_COOLDOWN
+    if local - last_generated < cooldown:
+        return RefreshDecision(False, "cooldown_active")
+    return RefreshDecision(True, reason)
 
 
 def contains_private_text(value, api_key: str = "") -> bool:
@@ -794,11 +1008,14 @@ def build_ai_summary(view_model: dict, store: StateStore, *, fixture: bool = Fal
     prev = stored if _valid_cache(stored, settings.api_key) else None
     snapshot = build_summary_snapshot(view_model)
     digest = summary_snapshot_hash(snapshot)
+    baseline = extract_trigger_baseline(snapshot)
     chain_severity, fsi_severity = (SEVERITY.get(snapshot[key].get("state"), -1) for key in ("fragility_chain", "fsi"))
     decision = decide_refresh(enabled=settings.enabled, api_key_present=bool(settings.api_key), dt_bj=local,
                               snapshot_hash=digest, chain_severity=chain_severity, fsi_severity=fsi_severity,
-                              prev=prev, force=force)
+                              prev=prev, force=force, baseline=baseline)
     trigger = decision.trigger
+    LOGGER.info("AI 研报调度决策：refresh=%s trigger=%s (%s) off_peak=%s",
+                decision.refresh, trigger, TRIGGER_LABELS.get(trigger, trigger), is_off_peak_beijing(local))
     model = DEFAULT_MODEL if contains_private_text(settings.model, settings.api_key) else settings.model
     if decision.refresh:
         try:
@@ -813,7 +1030,9 @@ def build_ai_summary(view_model: dict, store: StateStore, *, fixture: bool = Fal
                       "snapshot_counts": summary_counts(view_model),
                       "snapshot_at_beijing": view_model.get("built_at", {}).get("beijing") or local.isoformat(timespec="seconds"),
                       "off_peak": is_off_peak_beijing(local), "snapshot_hash": digest, "slot_key": decision.slot_key,
-                      "chain_severity": chain_severity, "fsi_severity": fsi_severity}
+                      "chain_severity": chain_severity, "fsi_severity": fsi_severity,
+                      "trigger_baseline": baseline,
+                      "generation_history_bj": _update_generation_history(prev, generated)}
             if save_state:
                 try:
                     store.write("ai-summary", record)

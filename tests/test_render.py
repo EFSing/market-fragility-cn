@@ -619,15 +619,16 @@ def test_ai_summary_panel_renders_all_four_states_safely(fixture_build):
         "status": "unavailable",
         "status_zh": "暂无总结",
         "trigger": "peak_hours",
-        "trigger_zh": "等待低谷时段",
+        "trigger_zh": "高峰时段跳过",
     })
     unavail_soup = BeautifulSoup(render_dashboard_html(unavail), "html.parser")
     unavail_ai = unavail_soup.select_one("#ai-summary")
     assert unavail_ai.get("data-ai-status") == "unavailable"
     assert "tone-gray" in unavail_ai["class"]
-    assert "等待低谷时段" in unavail_ai.get_text()
-    assert "08:05–08:30" in unavail_ai.get_text()
-    assert "周二至周五 12:00–13:55" in unavail_ai.get_text()
+    assert "高峰时段跳过" in unavail_ai.get_text()
+    assert "工作日高峰时段" in unavail_ai.get_text()
+    assert "低谷时段" in unavail_ai.get_text()
+    assert "实质变化" in unavail_ai.get_text()
     assert not re.search(r"\b(?:None|undefined|null)\b", unavail_ai.get_text(" ", strip=True))
 
 

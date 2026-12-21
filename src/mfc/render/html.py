@@ -1952,8 +1952,8 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
             '</section>'
         )
 
-    windows = ("北京时间周二至周六 08:05–08:30、周二至周五 12:00–13:55（仅快照变化时更新）、"
-               "周一至周五 22:00–23:55")
+    schedule_desc = ("DeepSeek 低谷时段（北京时间工作日 00:00–09:00、12:00–14:00、18:00–24:00 及周末全天）"
+                     "检测到实质变化时自动更新（普通冷却 3 小时、风险升级冷却 30 分钟，单日上限 4 次）")
     if status == "unconfigured":
         return (
             '<section class="module ai-summary-panel is-placeholder tone-gray" id="ai-summary" '
@@ -1964,8 +1964,7 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
             '<div class="ai-badges"><span class="micro-tag">待配置密钥</span></div>'
             '</div>'
             '<div class="ai-placeholder-body">'
-            f'<p>配置 <code>DEEPSEEK_API_KEY</code> 后，系统按{windows}'
-            '及告警升级规则生成每日深度白话研报。</p>'
+            f'<p>配置 <code>DEEPSEEK_API_KEY</code> 后，系统将在{schedule_desc}。</p>'
             '<p>研报生成与页面每小时刷新完全解耦、零阻塞；未配置密钥时，全站量化指标与交互图表照常运行。</p>'
             '</div>'
             '</section>'
@@ -1973,11 +1972,17 @@ def _render_ai_summary(ai: Mapping | None, notice: str = "") -> str:
 
     tag_label = trigger_zh or status_zh or "总结暂不可用"
     if trigger == "disabled":
-        note = "当前构建已暂停 AI 深度研报调用且暂无可沿用的历史报告；重新启用后将在下一个低谷半价窗口自动生成，全站量化数据不受影响。"
-    elif trigger in {"peak_hours", "outside_schedule"}:
-        note = f"当前暂无历史报告。研报更新窗口为{windows}。首次生成可在早盘或晚间窗口进行。"
+        note = "当前构建已暂停 AI 深度研报调用且暂无可沿用的历史报告；重新启用后将在下一个低谷时段自动生成，全站量化数据不受影响。"
+    elif trigger == "peak_hours":
+        note = f"当前处于工作日高峰时段，已跳过生成。系统将在{schedule_desc}。"
+    elif trigger == "daily_limit_reached":
+        note = "今日自动生成次数已达上限（4 次/天），将在次日低谷时段恢复更新。"
+    elif trigger == "cooldown_active":
+        note = f"距离上次生成尚未超过冷却时间，本次跳过。系统将在{schedule_desc}。"
+    elif trigger in {"no_material_change", "outside_schedule"}:
+        note = f"当前暂无实质变化。系统将在{schedule_desc}。"
     else:
-        note = f"当前 AI 深度研报暂不可用。系统将在符合条件时自动重试。研报更新窗口为{windows}。"
+        note = f"当前 AI 深度研报暂不可用。系统将在符合条件时自动重试。{schedule_desc}。"
 
     return (
         '<section class="module ai-summary-panel is-placeholder tone-gray" id="ai-summary" '
