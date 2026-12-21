@@ -308,7 +308,7 @@ def test_live_orchestration_wires_every_source_with_isolated_provider_failure(
     assert provider_args["YahooSource"] == (health,)
     assert all(args[0] is common_client for name, args in provider_args.items()
                if name not in {"FredSource", "YahooSource"})
-    assert fred_workers == [4 if low_memory else 8]
+    assert fred_workers == [2]
     assert collected.fred == sample.fred
     assert collected.fed_iorb == sample.fed_iorb and len(collected.nyfed) == len(sample.nyfed)
     assert collected.h41 == sample.h41 and collected.dts == sample.dts
