@@ -1468,7 +1468,10 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
 
     // 验证横竖屏宽度切换（390 -> 844 -> 390）后 ResizeObserver 正确重算宽度且净绘图区达标
     await mobile.page.setViewportSize({ width: 844, height: 390 });
-    await mobile.page.waitForTimeout(300);
+    await mobile.page.waitForFunction(() => {
+      const priceW = Math.round(document.getElementById('funding-price-chart')?._fullLayout?.width || 0);
+      return priceW > 600;
+    }, null, { timeout: 10000 });
     const landscapeMetrics = await mobile.page.evaluate(() => {
       const fsi = document.getElementById('fsi-history');
       const price = document.getElementById('funding-price-chart');
@@ -1478,7 +1481,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
         fsiPlotH: Math.round(fsi?._fullLayout?._size?.h || 0),
         priceW: Math.round(price?._fullLayout?.width || 0),
         priceH: Math.round(price?._fullLayout?.height || 0),
-        pricePlotH: Math.round(price?._fullLayout?._size?.h || 0),
+        pricePlotH: Math.round(price?._fullLayout?.height ? (price?._fullLayout?._size?.h || 0) : 0),
       };
     });
     assert.ok(landscapeMetrics.priceW > 600, `横屏切宽后单列图宽度未自适应: ${JSON.stringify(landscapeMetrics)}`);
@@ -1490,7 +1493,11 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       `横屏切宽后 FSI 高度不达标: ${JSON.stringify(landscapeMetrics)}`
     );
     await mobile.page.setViewportSize({ width: 390, height: 844 });
-    await mobile.page.waitForTimeout(300);
+    await mobile.page.waitForFunction(() => {
+      const priceW = Math.round(document.getElementById('funding-price-chart')?._fullLayout?.width || 0);
+      const fsiW = Math.round(document.getElementById('fsi-history')?._fullLayout?.width || 0);
+      return priceW >= 300 && priceW <= 360 && fsiW >= 300 && fsiW <= 360;
+    }, null, { timeout: 10000 });
     const portraitAgain = await mobile.page.evaluate(() => {
       const fsi = document.getElementById('fsi-history');
       const price = document.getElementById('funding-price-chart');

@@ -5358,18 +5358,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       resizeTimer = null;
       const updates = Array.from(pendingWidths.entries());
       pendingWidths.clear();
-      for (const [id, nextWidth] of updates) {
-        const plot = plots.get(id);
-        const state = chartStates.get(id);
-        if (!plot || !state) continue;
-        if (Math.abs(nextWidth - state.lastWidth) < 2) continue;
-        state.lastWidth = nextWidth;
-        const payload = buildResponsiveRelayout(state, nextWidth);
-        try {
-          await window.Plotly.relayout(plot, payload);
-          await ensureMinPlotHeight(state, plot, nextWidth);
-        } catch {}
-      }
+      await Promise.allSettled(
+        updates.map(async ([id, nextWidth]) => {
+          const plot = plots.get(id);
+          const state = chartStates.get(id);
+          if (!plot || !state) return;
+          if (Math.abs(nextWidth - state.lastWidth) < 2) return;
+          state.lastWidth = nextWidth;
+          const payload = buildResponsiveRelayout(state, nextWidth);
+          try {
+            await window.Plotly.relayout(plot, payload);
+            await ensureMinPlotHeight(state, plot, nextWidth);
+          } catch {}
+        })
+      );
     };
 
     const ro = new ResizeObserver((entries) => {
