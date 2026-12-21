@@ -111,7 +111,7 @@ CATALOG = {item.id: item for item in (
     spec("T10YIE", "10 年期盈亏平衡通胀率", "10-Year Breakeven Inflation Rate", "rates", "2003-01-02"),
     spec("THREEFYTP10", "10 年期零息债券期限溢价", "Term Premium on a 10 Year Zero Coupon Bond", "rates", "1990-01-02", SPREAD, DAILY, 14, batch_lagged=True),
     spec("TASACBW027SBOG", "美国商业银行持有的国债和机构证券", "Treasury and Agency Securities, All Commercial Banks", "rates", "1973-01-03", BILLIONS, WED_AVG, 18, "context"),
-    spec("DTWEXBGS", "名义广义美元指数", "Nominal Broad U.S. Dollar Index", "rates", "2006-01-02", ("Index Jan 2006=100", "指数点（2006 年 1 月=100）", 1.0), DAILY, 8, "context", batch_lagged=True),
+    spec("DTWEXBGS", "名义广义美元指数", "Nominal Broad U.S. Dollar Index", "rates", "2006-01-02", ("Index Jan 2006=100", "指数点（2006 年 1 月=100）", 1.0), DAILY, 14, "context", batch_lagged=True),
     spec("VIXCLS", "Cboe 波动率指数 VIX", "CBOE Volatility Index: VIX", "vol", "1990-01-02", INDEX, DAILY_CLOSE, 5, "context"),
     spec("VXVCLS", "Cboe 标普 500 三个月波动率指数", "CBOE S&P 500 3-Month Volatility Index", "vol", "2007-12-04", INDEX, DAILY_CLOSE, 5, "context"),
     spec("BAMLC0A0CMEY", "美国投资级公司债有效收益率", "US Investment Grade Corporate Effective Yield",

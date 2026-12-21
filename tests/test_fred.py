@@ -32,9 +32,25 @@ def test_catalog_covers_every_listed_identifier():
     assert CATALOG["WALCL"].multiplier == 0.001
     assert {id: CATALOG[id].max_age_days for id in (
         "SOFR", "IORB", "DCPF3M", "DTB3", "DTWEXBGS", "THREEFYTP10", "WALCL", "NFCI", "TASACBW027SBOG"
-    )} == {"SOFR": 5, "IORB": 10, "DCPF3M": 7, "DTB3": 7, "DTWEXBGS": 8,
+    )} == {"SOFR": 5, "IORB": 10, "DCPF3M": 7, "DTB3": 7, "DTWEXBGS": 14,
            "THREEFYTP10": 14, "WALCL": 12, "NFCI": 14, "TASACBW027SBOG": 18}
     assert CATALOG["IOER"].discontinued_after == date(2021, 7, 28)
+
+
+def test_dtwexbgs_freshness_threshold_is_14_days(registry, mock_http):
+    payload = "observation_date,DTWEXBGS\n2026-12-11,125.1602\n"
+    source = FredSource(mock_http((payload, payload, payload)), registry)
+    lag_10 = source.fetch("DTWEXBGS", as_of=date(2026, 12, 21))
+    assert lag_10.status == SourceStatus.LIVE
+    assert lag_10.health.delay_days == 10
+
+    lag_14 = source.fetch("DTWEXBGS", as_of=date(2026, 12, 25))
+    assert lag_14.status == SourceStatus.LIVE
+    assert lag_14.health.delay_days == 14
+
+    lag_15 = source.fetch("DTWEXBGS", as_of=date(2026, 12, 26))
+    assert lag_15.status == SourceStatus.STALE
+    assert lag_15.health.delay_days == 15
 
 
 def test_parse_missing_duplicate_and_bom():
