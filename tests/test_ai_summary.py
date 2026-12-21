@@ -7,8 +7,9 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from mfc.ai_summary import (BEIJING, BRIEF_IDS, PUBLIC_FIELDS, SECTION_IDS, V3_FIELDS, SummarySettings, build_ai_summary,
-                            build_summary_snapshot, contains_private_text, decide_refresh, is_off_peak_beijing,
+from mfc.ai_summary import (BEIJING, BRIEF_IDS, DAILY_AUTO_LIMIT, METRIC_THRESHOLDS, PUBLIC_FIELDS, SECTION_IDS,
+                            TRIGGER_LABELS, V3_FIELDS, SummarySettings, build_ai_summary, build_summary_snapshot,
+                            contains_private_text, decide_refresh, extract_trigger_baseline, is_off_peak_beijing,
                             parse_summary_content, snapshot_notice, summary_counts, summary_snapshot_hash,
                             to_public_ai_summary, valid_public_ai_summary)
 from mfc._fixture import build_fixture_inputs
@@ -58,14 +59,61 @@ def bj(day, clock="12:00"):
     return datetime.fromisoformat(f"2026-12-{day:02d}T{clock}").replace(tzinfo=BEIJING)
 
 
-def previous(generated, *, chain=0, fsi=0, slot=None):
-    return {"generated_at_utc": generated.astimezone(UTC).isoformat(), "snapshot_hash": "previous",
-            "chain_severity": chain, "fsi_severity": fsi, "slot_key": slot}
+def make_baseline(**overrides):
+    base = {
+        "market_close_date": "2026-12-04",
+        "statuses": {
+            "fsi": "normal",
+            "fragility_chain": "normal",
+            "fragility_chain_stages": {"0": "quiet", "1": "quiet", "2": "quiet", "3": "quiet", "4": "quiet"},
+            "corporate_private_credit": "normal",
+            "ai_capex_sensitivity": "normal",
+            "lpi_regime": "缓冲厚（流动性容错垫子充足）",
+            "funding_pressure": "normal",
+            "yield_curve_2y10y": "normal",
+        },
+        "metrics": {
+            "fsi": 40.0,
+            "lpi": 50.0,
+            "vix": 18.0,
+            "hy_oas_bp": 300.0,
+            "sofr_iorb_bp": 1.0,
+            "t10y2y_bp": 40.0,
+            "dix_pct": 43.8,
+        },
+        "notable_indicators": ["DIX"],
+        "degraded_count": 0,
+    }
+    for key, val in overrides.items():
+        if key in ("statuses", "metrics") and isinstance(val, dict):
+            base[key] = {**base[key], **val}
+        else:
+            base[key] = val
+    return base
+
+
+def previous(generated, *, chain=0, fsi=0, slot=None, baseline=None, history=None, snapshot_hash="previous",
+             as_of="2026-12-07"):
+    record = {
+        "generated_at_utc": generated.astimezone(UTC).isoformat(),
+        "generated_at_beijing": generated.astimezone(BEIJING).isoformat(timespec="seconds"),
+        "snapshot_hash": snapshot_hash,
+        "chain_severity": chain,
+        "fsi_severity": fsi,
+        "slot_key": slot,
+        "as_of": as_of,
+    }
+    if baseline is not None:
+        record["trigger_baseline"] = baseline
+    if history is not None:
+        record["generation_history_bj"] = [ts.astimezone(BEIJING).isoformat(timespec="seconds")
+                                           if isinstance(ts, datetime) else ts for ts in history]
+    return record
 
 
 def decision(now, **kwargs):
     return decide_refresh(**{"enabled": True, "api_key_present": True, "dt_bj": now, "snapshot_hash": "current",
-                             "chain_severity": 0, "fsi_severity": 0, **kwargs})
+                             "chain_severity": 0, "fsi_severity": 0, "baseline": make_baseline(), **kwargs})
 
 
 @pytest.mark.parametrize("clock,off_peak", [
@@ -77,7 +125,11 @@ def test_weekday_peaks_and_beijing_conversion(clock, off_peak):
     assert is_off_peak_beijing(monday) is off_peak
     assert is_off_peak_beijing(monday.astimezone(UTC)) is off_peak
     if not off_peak:
-        blocked = decision(monday, prev=previous(bj(7, "00:00")), chain_severity=3)
+        # 高峰期严禁突破（包括冷启动与风险升级）
+        assert decision(monday, prev=None).trigger == "peak_hours"
+        prior = previous(bj(7, "00:00"), baseline=make_baseline())
+        upgraded = make_baseline(statuses={"fsi": "stress"})
+        blocked = decision(monday, prev=prior, baseline=upgraded, fsi_severity=3)
         assert not blocked.refresh and blocked.trigger == "peak_hours"
 
 
@@ -87,41 +139,152 @@ def test_weekends_are_off_peak_all_day(day, clock):
     assert is_off_peak_beijing(bj(day, clock))
 
 
-@pytest.mark.parametrize("day", range(7, 14))
-@pytest.mark.parametrize("start,inside,end,trigger,first_day,last_day", [
-    ("08:04:59", "08:05", "08:30", "morning_window", 8, 12),
-    ("21:59:59", "22:00", "23:55:01", "evening_window", 7, 11),
+def test_cold_start_and_quiet_weekend():
+    # 周日冷启动在低谷时段正常触发 initial_report
+    assert decision(bj(13, "10:00"), prev=None).trigger == "initial_report"
+    # 周日无实质变化零调用
+    prior = previous(bj(12, "20:00"), baseline=make_baseline())
+    assert decision(bj(13, "10:00"), prev=prior, baseline=make_baseline()).trigger == "no_material_change"
+    # 周一早/午低谷时段无实质变化零调用，有实质变化可放行（不再受旧版固定 3 窗卡死）
+    prior_mon = previous(bj(13, "20:00"), baseline=make_baseline())
+    assert decision(bj(14, "08:00"), prev=prior_mon, baseline=make_baseline()).trigger == "no_material_change"
+    assert decision(bj(14, "12:30"), prev=prior_mon,
+                    baseline=make_baseline(market_close_date="2026-12-11")).trigger == "new_market_close"
+
+
+@pytest.mark.parametrize("track", ("fsi", "fragility_chain", "corporate_private_credit", "ai_capex_sensitivity"))
+@pytest.mark.parametrize("from_state,to_state,expected", [
+    ("normal", "elevated", "alert_upgrade"),
+    ("watch", "elevated", "alert_upgrade"),
+    ("normal", "stress", "alert_upgrade"),
+    ("elevated", "stress", "alert_upgrade"),
+    ("watch", "confirmed", "alert_upgrade"),
+    ("unavailable", "elevated", "alert_upgrade"),
+    ("normal", "watch", "status_change"),
+    ("stress", "elevated", "status_change"),
+    ("elevated", "normal", "status_change"),
+    ("watch", "normal", "status_change"),
+    ("unavailable", "normal", "status_change"),
 ])
-def test_each_scheduled_slot_runs_only_once(day, start, inside, end, trigger, first_day, last_day):
-    prior = previous(bj(6), slot="2026-12-05:morning")
-    allowed = first_day <= day <= last_day
-    assert not decision(bj(day, start), prev=prior).refresh
-    assert not decision(bj(day, end), prev=prior).refresh
-    verdict = decision(bj(day, inside), prev=prior)
-    assert verdict.refresh is allowed
-    if allowed:
-        assert verdict.trigger == trigger
-        assert verdict.slot_key == f"2026-12-{day:02d}:{trigger.removesuffix('_window')}"
-        consumed = previous(bj(day, inside), slot=verdict.slot_key)
-        assert decision(bj(day, inside) + timedelta(minutes=3), prev=consumed).trigger == "outside_schedule"
-        final = "08:29:59" if trigger == "morning_window" else "23:55"
-        assert decision(bj(day, final), prev=prior).trigger == trigger
+def test_four_core_tracks_upgrade_fast_lane_and_bidirectional_status_change(track, from_state, to_state, expected):
+    now = bj(7, "18:00")
+    prior = previous(now - timedelta(hours=4), baseline=make_baseline(statuses={track: from_state}))
+    verdict = decision(now, prev=prior, baseline=make_baseline(statuses={track: to_state}))
+    assert verdict.refresh and verdict.trigger == expected
 
 
-@pytest.mark.parametrize("day", range(8, 12))
-@pytest.mark.parametrize("clock", ("12:00", "13:55"))
-def test_midday_requires_changed_morning_snapshot(day, clock):
-    prior = previous(bj(day, "08:15"), slot=f"2026-12-{day:02d}:morning")
-    now = bj(day, clock)
-    verdict = decision(now.astimezone(UTC), prev=prior)
-    assert verdict.refresh and verdict.trigger == "midday_window"
-    assert verdict.slot_key == f"2026-12-{day:02d}:midday"
-    assert not decision(now).refresh
-    for version in (2, 3):
-        assert not decision(now, prev={**prior, "schema_version": version}, snapshot_hash="previous").refresh
+@pytest.mark.parametrize("change", [
+    {"fragility_chain_stages": {"0": "confirmed", "1": "quiet", "2": "quiet", "3": "quiet", "4": "quiet"}},
+    {"lpi_regime": "危险区（压力高且仍在累积）"},
+    {"funding_pressure": "elevated"},
+    {"yield_curve_2y10y": "inverted"},
+    {"yield_curve_2y10y": "post_inversion_watch"},
+])
+def test_other_core_status_changes_trigger_normal_status_change(change):
+    now = bj(7, "18:00")
+    prior = previous(now - timedelta(hours=3), baseline=make_baseline())
+    verdict = decision(now, prev=prior, baseline=make_baseline(statuses=change))
+    assert verdict.refresh and verdict.trigger == "status_change"
+    # 普通 status_change 遵守 3 小时冷却
+    too_soon = previous(now - timedelta(minutes=179, seconds=59), baseline=make_baseline())
+    assert decision(now, prev=too_soon, baseline=make_baseline(statuses=change)).trigger == "cooldown_active"
 
 
-def test_midday_reuses_cache_before_change_and_after_success(model, tmp_path, monkeypatch):
+@pytest.mark.parametrize("metric,delta,should_trigger", [
+    ("fsi", 0.249, False), ("fsi", 0.25, True), ("fsi", -0.25, True),
+    ("lpi", 0.149, False), ("lpi", 0.15, True), ("lpi", -0.15, True),
+    ("vix", 1.49, False), ("vix", 1.5, True), ("vix", -1.5, True),
+    ("hy_oas_bp", 9.99, False), ("hy_oas_bp", 10.0, True), ("hy_oas_bp", -10.0, True),
+    ("sofr_iorb_bp", 4.99, False), ("sofr_iorb_bp", 5.0, True), ("sofr_iorb_bp", -5.0, True),
+    ("t10y2y_bp", 7.99, False), ("t10y2y_bp", 8.0, True), ("t10y2y_bp", -8.0, True),
+    ("dix_pct", 1.99, False), ("dix_pct", 2.0, True), ("dix_pct", -2.0, True),
+])
+def test_metric_shift_exact_thresholds_and_direction(metric, delta, should_trigger):
+    now = bj(7, "18:00")
+    base = make_baseline()
+    prior = previous(now - timedelta(hours=4), baseline=base)
+    updated = make_baseline(metrics={metric: base["metrics"][metric] + delta})
+    verdict = decision(now, prev=prior, baseline=updated)
+    if should_trigger:
+        assert verdict.refresh and verdict.trigger == "metric_shift"
+    else:
+        assert not verdict.refresh and verdict.trigger == "no_material_change"
+
+
+def test_metric_none_safe_and_notable_data_recovery_and_market_close():
+    now = bj(7, "18:00")
+    base = make_baseline()
+    prior = previous(now - timedelta(hours=4), baseline=base)
+    # None 字段安全跳过
+    with_none = make_baseline(metrics={k: None for k in METRIC_THRESHOLDS})
+    assert decision(now, prev=prior, baseline=with_none).trigger == "no_material_change"
+    # notable_indicators 顺序变化不触发；新增或消退触发 notable_change
+    prior_multi = previous(now - timedelta(hours=4), baseline=make_baseline(notable_indicators=["DIX", "FSI"]))
+    assert decision(now, prev=prior_multi,
+                    baseline=make_baseline(notable_indicators=["FSI", "DIX"])).trigger == "no_material_change"
+    assert decision(now, prev=prior_multi,
+                    baseline=make_baseline(notable_indicators=["DIX", "FSI", "LPI"])).trigger == "notable_change"
+    assert decision(now, prev=prior_multi,
+                    baseline=make_baseline(notable_indicators=["DIX"])).trigger == "notable_change"
+    # 数据底座大幅修复 >= 5
+    prior_deg = previous(now - timedelta(hours=4), baseline=make_baseline(degraded_count=49))
+    assert decision(now, prev=prior_deg, baseline=make_baseline(degraded_count=45)).trigger == "no_material_change"
+    assert decision(now, prev=prior_deg, baseline=make_baseline(degraded_count=44)).trigger == "data_recovery"
+    assert decision(now, prev=prior_deg, baseline=make_baseline(degraded_count=0)).trigger == "data_recovery"
+    # 降级增加不触发 data_recovery
+    assert decision(now, prev=prior, baseline=make_baseline(degraded_count=10)).trigger == "no_material_change"
+    # 美股新交易日收盘基准推进
+    assert decision(now, prev=prior, baseline=make_baseline(market_close_date="2026-12-04")).trigger == "no_material_change"
+    assert decision(now, prev=prior, baseline=make_baseline(market_close_date="2026-12-07")).trigger == "new_market_close"
+
+
+def test_extract_trigger_baseline_units_match_real_dashboard(dashboard):
+    snapshot = build_summary_snapshot(dashboard)
+    baseline = extract_trigger_baseline(snapshot)
+    assert baseline["market_close_date"] == snapshot["market_close_date"]
+    # HY OAS / SOFR-IORB / 10Y-2Y 均为 bp；DIX 为百分数 %
+    assert baseline["metrics"]["hy_oas_bp"] == snapshot["credit_and_rates_always"]["BAMLH0A0HYM2"]["value"]
+    assert snapshot["credit_and_rates_always"]["BAMLH0A0HYM2"]["unit"] == "基点"
+    assert baseline["metrics"]["hy_oas_bp"] > 100  # bp 量级而非 %
+    assert baseline["metrics"]["sofr_iorb_bp"] == snapshot["funding_detail"]["SOFR"]["value"]
+    assert snapshot["funding_detail"]["SOFR"]["unit"] == "bp"
+    assert baseline["metrics"]["t10y2y_bp"] == snapshot["yield_curve_2y10y"]["spread_bp"]
+    assert baseline["metrics"]["dix_pct"] == snapshot["dark_pool_and_equity"]["DIX"]["value"]
+    assert 10 < baseline["metrics"]["dix_pct"] < 80  # 百分数而非小数
+    assert baseline["metrics"]["vix"] == snapshot["dark_pool_and_equity"]["vix_term_structure"]["VIX"]
+    assert baseline["metrics"]["fsi"] == snapshot["fsi"]["value"]
+    assert baseline["metrics"]["lpi"] == snapshot["lpi"]["value"]
+    assert baseline["statuses"]["lpi_regime"] == snapshot["lpi_regime_clock"]["quadrant_zh"]
+    assert baseline["statuses"]["yield_curve_2y10y"] == snapshot["yield_curve_2y10y"]["status"]
+    assert set(baseline["statuses"]["fragility_chain_stages"]) == {"0", "1", "2", "3", "4"}
+
+
+def test_cooldowns_and_daily_limit_with_midnight_reset():
+    now = bj(7, "18:00")
+    upgraded = make_baseline(statuses={"corporate_private_credit": "elevated"})
+    # alert_upgrade 30 分钟冷却
+    assert decision(now, prev=previous(now - timedelta(minutes=29, seconds=59), baseline=make_baseline()),
+                    baseline=upgraded).trigger == "cooldown_active"
+    assert decision(now, prev=previous(now - timedelta(minutes=30), baseline=make_baseline()),
+                    baseline=upgraded).trigger == "alert_upgrade"
+    # 普通实质变化 3 小时冷却
+    shifted = make_baseline(metrics={"vix": 20.0})
+    assert decision(now, prev=previous(now - timedelta(minutes=179, seconds=59), baseline=make_baseline()),
+                    baseline=shifted).trigger == "cooldown_active"
+    assert decision(now, prev=previous(now - timedelta(hours=3), baseline=make_baseline()),
+                    baseline=shifted).trigger == "metric_shift"
+    # 单日硬上限 4 次，按北京时间自然日计数；跨零点重置
+    four_today = [bj(7, "00:30"), bj(7, "04:00"), bj(7, "08:00"), bj(7, "12:30")]
+    assert DAILY_AUTO_LIMIT == 4
+    capped = previous(bj(7, "12:30"), baseline=make_baseline(), history=four_today)
+    assert decision(bj(7, "18:00"), prev=capped, baseline=upgraded).trigger == "daily_limit_reached"
+    # --force-ai-summary 可突破上限
+    assert decision(bj(7, "18:00"), prev=capped, baseline=upgraded, force=True).trigger == "manual"
+    # 跨零点（北京时间 2026-12-08 00:00）计数归零，允许触发
+    assert decision(bj(8, "00:00"), prev=capped, baseline=upgraded).trigger == "alert_upgrade"
+
+
+def test_noise_only_as_of_and_calendar_do_not_trigger(dashboard, tmp_path, monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
     calls = []
 
@@ -131,71 +294,60 @@ def test_midday_reuses_cache_before_change_and_after_success(model, tmp_path, mo
 
     monkeypatch.setattr(requests, "post", post)
     store = StateStore(tmp_path)
-    morning = build_ai_summary(model, store, now=bj(8, "08:15"))
-    cached = build_ai_summary(model, store, now=bj(8))
-    assert cached["status"] == "cached" and store.read("ai-summary") == morning and len(calls) == 1
+    model = deepcopy(dashboard)
+    first = build_ai_summary(model, store, now=bj(7, "08:15"))
+    assert first["trigger"] == "initial_report" and first["trigger_zh"] == "首次生成"
+    assert "trigger_baseline" in first and "generation_history_bj" in first
+    assert len(first["generation_history_bj"]) == 1
+    assert "trigger_baseline" not in to_public_ai_summary(first)
+    assert "generation_history_bj" not in to_public_ai_summary(first)
+
+    # 仅改 as_of 与日历倒计时，无实质变化且 4 小时后仍不触发
     model["as_of"] = "2026-12-08"
-    fresh = build_ai_summary(model, store, now=bj(8, "12:02"))
-    assert fresh["trigger"] == "midday_window" and fresh["trigger_zh"] == "午间汇总"
-    assert valid_public_ai_summary(to_public_ai_summary(fresh))
-    model["as_of"] = "2026-12-09"
-    repeated = build_ai_summary(model, store, now=bj(8, "13:02"))
-    assert repeated["status"] == "cached" and store.read("ai-summary") == fresh and len(calls) == 2
+    cached = build_ai_summary(model, store, now=bj(7, "12:30"))
+    assert cached["status"] == "cached" and len(calls) == 1
+    # 高峰期即使有重大变化也严格跳过
+    model["market_close_date"] = "2026-12-08"
+    peak = build_ai_summary(model, store, now=bj(7, "15:00"))
+    assert peak["status"] == "cached" and len(calls) == 1
+    # 低谷期且满足 3 小时冷却，market_close_date 推进 -> new_market_close
+    fresh = build_ai_summary(model, store, now=bj(7, "18:05"))
+    assert fresh["trigger"] == "new_market_close" and fresh["trigger_zh"] == "新交易日收盘"
+    assert len(fresh["generation_history_bj"]) == 2 and len(calls) == 2
 
 
-@pytest.mark.parametrize("day,clock", [(7, "12:05"), (8, "11:55"), (8, "13:55:01"), (8, "14:05")])
-def test_no_regular_refresh_outside_midday(day, clock):
-    assert not decision(bj(day, clock), prev=previous(bj(day, "08:15"))).refresh
-
-
-@pytest.mark.parametrize("day,clock", [(12, "08:30"), (12, "12:05"), (12, "22:00"),
-                                       (13, "08:15"), (13, "12:05"), (13, "23:55")])
-def test_weekend_after_saturday_morning_requires_confirmed_upgrade(day, clock):
-    now = bj(day, clock)
-    prior = previous(now - timedelta(minutes=30))
-    assert not decision(now).refresh
-    assert not decision(now, chain_severity=1).refresh
-    assert not decision(now, prev=prior).refresh
-    assert not decision(now, prev=prior, snapshot_hash="previous", chain_severity=1).refresh
-    assert not decision(now, prev=previous(now - timedelta(seconds=1799)), chain_severity=1).refresh
-    assert decision(now, prev=prior, chain_severity=1).trigger == "alert_upgrade"
-
-
-def test_saturday_morning_still_runs():
-    assert decision(bj(12, "08:15"), prev=previous(bj(11, "22:00"))).trigger == "morning_window"
-
-
-@pytest.mark.parametrize("which", ("chain_severity", "fsi_severity"))
-def test_alert_upgrade_respects_peak_and_thirty_minute_cooldown(which):
-    stress = {which: 2}
-    prior = previous(bj(7, "08:45"))
-    assert decision(bj(7, "08:50"), prev=prior, **stress).trigger == "outside_schedule"
-    assert decision(bj(7, "11:59"), prev=prior, **stress).trigger == "peak_hours"
-    assert decision(bj(7, "12:00"), prev=prior, **stress).trigger == "alert_upgrade"
+def test_legacy_cache_without_baseline_migrates_smoothly(model, tmp_path, monkeypatch):
     now = bj(7, "18:00")
-    assert decision(now, prev=previous(now - timedelta(minutes=30)), **stress).trigger == "alert_upgrade"
-    assert decision(now, prev=previous(now - timedelta(seconds=1799)), **stress).trigger == "outside_schedule"
-    assert decision(now, **stress).trigger == "alert_upgrade"
-    assert decision(now).trigger == "bootstrap"
+    legacy = previous(now - timedelta(hours=4), snapshot_hash="old-hash", as_of="2026-12-07")
+    # 相同 hash 且 close date 未推进 -> no_material_change
+    assert decision(now, prev=legacy, snapshot_hash="old-hash",
+                    baseline=make_baseline(market_close_date="2026-12-04")).trigger == "no_material_change"
+    # hash 不同但高峰期 -> peak_hours
+    assert decision(bj(7, "15:00"), prev=legacy, snapshot_hash="new-hash",
+                    baseline=make_baseline(market_close_date="2026-12-04")).trigger == "peak_hours"
+    # hash 不同但未过 3h 冷却 -> cooldown_active
+    assert decision(now, prev=previous(now - timedelta(hours=2), snapshot_hash="old-hash"),
+                    snapshot_hash="new-hash").trigger == "cooldown_active"
+    # hash 不同且满足低谷 + 冷却 -> baseline_init
+    assert decision(now, prev=legacy, snapshot_hash="new-hash").trigger == "baseline_init"
+    # market_close_date 推进即使 hash 相同也触发 baseline_init
+    assert decision(now, prev=legacy, snapshot_hash="old-hash",
+                    baseline=make_baseline(market_close_date="2026-12-08")).trigger == "baseline_init"
 
 
-@pytest.mark.parametrize("indicator", ("chain", "fsi"))
-def test_restored_reading_only_upgrades_once_it_enters_alert(indicator):
-    now = bj(7, "18:00")
-    generated = now - timedelta(hours=1)
-    restored = decision(now, prev=previous(generated, **{indicator: -1}))
-    assert not restored.refresh and restored.trigger == "outside_schedule"
-    alert = decision(now, prev=previous(generated), **{f"{indicator}_severity": 1})
-    assert alert.refresh and alert.trigger == "alert_upgrade"
-
-
-def test_force_bypasses_only_peak_hash_and_schedule():
+def test_force_bypasses_peak_cooldown_limit_and_material_change():
     now = bj(7, "09:00")
-    prior = {**previous(bj(7, "08:45")), "snapshot_hash": "current"}
+    prior = previous(bj(7, "08:45"), baseline=make_baseline(), snapshot_hash="current")
     assert decision(now, prev=prior, force=True).trigger == "manual"
     assert decision(now, prev=prior, force=True, enabled=False).trigger == "disabled"
     assert decision(now, prev=prior, force=True, api_key_present=False).trigger == "no_api_key"
-    assert decision(bj(7, "22:00"), prev=prior, chain_severity=3).trigger == "unchanged_snapshot"
+    # 非 force 下高峰期严格拦截
+    assert decision(now, prev=prior).trigger == "peak_hours"
+    # 确保所有关键触发/跳过标签都有简洁中文文案
+    for key in ("alert_upgrade", "status_change", "metric_shift", "notable_change", "data_recovery",
+                "new_market_close", "baseline_init", "initial_report", "no_material_change",
+                "cooldown_active", "daily_limit_reached", "peak_hours"):
+        assert TRIGGER_LABELS[key]
 
 
 def test_snapshot_hash_is_canonical_and_excludes_build_and_diagnostic_metadata():
@@ -643,13 +795,15 @@ def test_request_tracks_previous_report_without_changing_market_hash(model, tmp_
     initial_snapshot = build_summary_snapshot(model)
     assert json.loads(requests_seen[0]) == {"current_snapshot": initial_snapshot, "previous_report": None}
     assert first["snapshot_hash"] == summary_snapshot_hash(initial_snapshot)
-    store.write("ai-summary", {**first, "regime_tilt": "维持转谨慎，等待信用数据补验"})
+    store.write("ai-summary", {**first, "regime_tilt": "维持转谨慎，等待信用数据补验",
+                               "trigger_baseline": {**first["trigger_baseline"], "market_close_date": "2026-12-06"}})
     model["ai_summary"] = to_public_ai_summary(first)
     unchanged = build_ai_summary(model, store, now=bj(7, "22:00"))
     assert unchanged["status"] == "cached" and len(requests_seen) == 1
     assert summary_snapshot_hash(build_summary_snapshot(model)) == first["snapshot_hash"]
 
     model["as_of"] = "2026-12-08"
+    model["market_close_date"] = "2026-12-07"
     second = build_ai_summary(model, store, now=bj(8, "08:10"))
     message = json.loads(requests_seen[1])
     current = build_summary_snapshot(model)
@@ -660,6 +814,7 @@ def test_request_tracks_previous_report_without_changing_market_hash(model, tmp_
         "downgrade_conditions", "upgrade_conditions",
     )} | {"regime_tilt": "维持转谨慎，等待信用数据补验"}
     assert second["snapshot_hash"] == summary_snapshot_hash(current) != first["snapshot_hash"]
+    assert second["trigger"] == "new_market_close"
 
 
 def test_summary_settings_enforce_timeout_and_token_bounds(monkeypatch):
@@ -705,16 +860,19 @@ def test_v2_cache_survives_until_successful_refresh_in_same_slot(model, tmp_path
         return response()
 
     monkeypatch.setattr(requests, "post", post)
-    failed = build_ai_summary(model, store, now=now + timedelta(minutes=1))
+    model["as_of"] = "2026-12-08"
+    failed = build_ai_summary(model, store, now=now + timedelta(hours=3, minutes=1))
     assert failed["status"] == "cached" and failed["schema_version"] == 2
     assert store.path("ai-summary").read_bytes() == stored_bytes
-    upgraded = build_ai_summary(model, store, now=now + timedelta(minutes=2))
+    upgraded = build_ai_summary(model, store, now=now + timedelta(hours=3, minutes=2))
     assert upgraded["status"] == "ready" and upgraded["schema_version"] == 3
-    assert upgraded["trigger"] == "evening_window"
-    assert upgraded["slot_key"] == v2["slot_key"] and upgraded["snapshot_hash"] == v2["snapshot_hash"]
+    assert upgraded["trigger"] == "baseline_init"
+    assert upgraded["snapshot_hash"] != v2["snapshot_hash"]
+    assert isinstance(upgraded["trigger_baseline"], dict)
+    assert len(upgraded["generation_history_bj"]) >= 1
     assert len(seen) == 2 and all(call["previous_report"]["regime_label"] == "中性" for call in seen)
     assert store.read("ai-summary") == upgraded
-    repeated = build_ai_summary(model, store, now=now + timedelta(minutes=3))
+    repeated = build_ai_summary(model, store, now=now + timedelta(hours=3, minutes=3))
     assert repeated["status"] == "cached" and repeated["schema_version"] == 3 and len(seen) == 2
 
 
@@ -737,7 +895,7 @@ def test_schema_v1_cache_bootstraps_during_off_peak_outside_scheduled_slots(mode
     assert store.read("ai-summary") == old and not requests_seen
     fresh = build_ai_summary(model, store, now=bj(7, "18:00"))
     assert fresh["schema_version"] == 3 and fresh["status"] == "ready"
-    assert fresh["trigger"] == "bootstrap"
+    assert fresh["trigger"] == "initial_report"
     assert requests_seen[0]["previous_report"] is None
     assert store.read("ai-summary") == fresh
 
@@ -748,7 +906,7 @@ def test_non_dict_cache_is_ignored(model, tmp_path, monkeypatch):
     store = StateStore(tmp_path)
     monkeypatch.setattr(store, "read", lambda key: ["无效缓存"])
     fresh = build_ai_summary(model, store, now=bj(7, "18:00"))
-    assert fresh["status"] == "ready" and fresh["trigger"] == "bootstrap"
+    assert fresh["status"] == "ready" and fresh["trigger"] == "initial_report"
 
 
 @pytest.mark.parametrize("failure", ("timeout", "non_200", "bad_json", "leaked_content"))
@@ -811,6 +969,26 @@ def test_no_key_disabled_unchanged_and_fixture_paths_do_not_call_api(model, tmp_
     assert unchanged["status"] == "cached" and unchanged["generated_at_utc"] == sample["generated_at_utc"]
     monkeypatch.delenv("DEEPSEEK_API_KEY")
     assert build_ai_summary(model, store, now=now, enabled=True)["status"] == "cached"
+
+
+def test_generation_history_prunes_to_48_hours_and_10_items(model, tmp_path, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", KEY)
+    monkeypatch.setattr(requests, "post", lambda url, **kwargs: response())
+    store = StateStore(tmp_path)
+    now = bj(10, "18:00")
+    old_history = [now - timedelta(hours=50), now - timedelta(hours=49)]
+    recent_history = [now - timedelta(hours=i) for i in range(12, 1, -1)]
+    seed = {
+        **to_public_ai_summary(build_ai_summary(model, store, fixture=True, now=now - timedelta(hours=2))),
+        **previous(now - timedelta(hours=2), baseline=make_baseline(), history=[*old_history, *recent_history],
+                   snapshot_hash=summary_snapshot_hash(build_summary_snapshot(model))),
+    }
+    store.write("ai-summary", seed)
+    fresh = build_ai_summary(model, store, now=now, force=True)
+    history = fresh["generation_history_bj"]
+    assert len(history) == 10
+    assert all(datetime.fromisoformat(ts) >= now - timedelta(hours=48) for ts in history)
+    assert history[-1] == now.isoformat(timespec="seconds")
 
 
 def test_no_save_state_returns_report_without_writing_cache(model, tmp_path, monkeypatch):
