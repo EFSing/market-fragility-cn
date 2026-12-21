@@ -13,7 +13,7 @@ from ._temporary import scratch_parent
 from .ai_summary import build_ai_summary, to_public_ai_summary
 from .gdrive_archive import build_research_snapshot
 from .health import HealthRegistry, result
-from .http_client import HttpClient
+from .http_client import HttpClient, redact_secrets
 from .metrics import DashboardMetrics, MetricsInputs, evaluate_dashboard
 from .metrics.amplifiers import load_gex_history, update_gex_history
 from .metrics.fragility_chain import update_chain_state
@@ -60,7 +60,7 @@ def _run_jobs(jobs, health, as_of, *, workers):
                 values[key] = future.result()
             except Exception as exc:
                 result(health, key, None, frequency="按来源更新", max_age_days=0, as_of=as_of,
-                       error=f"采集失败：{type(exc).__name__} {exc}")
+                       error=redact_secrets(f"采集失败：{type(exc).__name__} {exc}"))
     return values
 
 
@@ -95,7 +95,7 @@ def collect_live_inputs(health: HealthRegistry, *, as_of: date, client: HttpClie
     crypto, cftc = CryptoSource(client, health), CftcSource(client, health)
     dix = SqueezeMetricsSource(client, health)
     request = {
-        "fred": partial(fred.fetch_many, workers=4 if low_memory else 8),
+        "fred": partial(fred.fetch_many, workers=2),
         "nyfed:sofr": nyfed.fetch_sofr, "nyfed:bgcr": nyfed.fetch_bgcr,
         "nyfed:NYFED_REPO": nyfed.fetch_repo, "nyfed:NYFED_ON_RRP": nyfed.fetch_on_rrp,
         "fed:h41": fed.fetch_h41, "fed:iorb": fed.fetch_iorb, "fed:fomc": fed.fetch_fomc,

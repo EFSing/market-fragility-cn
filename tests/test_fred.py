@@ -1,11 +1,25 @@
 import csv
+import json
 from datetime import date, timedelta
+from threading import Lock
+from time import sleep
+from unittest.mock import MagicMock
 
 import pytest
+import requests
 
+from mfc.http_client import HttpClient, redact_secrets
 from mfc.models import SourceStatus
+from mfc.pipeline import build_fixture_inputs, run_build
+from mfc.render import render_dashboard_html
 from mfc.sources._series_cache import merge_cache
-from mfc.sources.fred import FredSource, parse_fred_csv
+from mfc.sources.fred import (
+    FRED_API_OBSERVATIONS,
+    FRED_CSV,
+    FredSource,
+    parse_fred_csv,
+    parse_fred_json,
+)
 from mfc.sources.fred_catalog import CATALOG, FRED_IDS
 
 
@@ -133,3 +147,190 @@ def test_ioer_incomplete_archive_falls_back_with_actual_delay(registry, mock_htt
     assert len(client.calls) == 1
     assert fetched.status == expected
     assert fetched.health.delay_days == (stamp.date() - observation).days
+
+
+def test_fred_json_api_full_fetch_and_missing_value_filter(registry, mock_http, monkeypatch, stamp):
+    secret = "unit_test_fred_key_full_001"
+    monkeypatch.setenv("FRED_API_KEY", f"  {secret}  ")
+    client = mock_http([
+        {
+            "observations": [
+                {"date": "2026-12-01", "value": "4.10"},
+                {"date": "2026-12-02", "value": "."},
+                {"date": "2026-12-03", "value": "NaN"},
+                {"date": "2026-12-04", "value": "4.15"},
+                {"date": "2026-12-04", "value": "4.18"},
+            ]
+        }
+    ])
+    fetched = FredSource(client, registry).fetch("EFFR", as_of=stamp.date())
+    assert fetched.status == SourceStatus.LIVE
+    assert [(p.observation_date, p.value) for p in fetched.data.points] == [
+        (date(2026, 12, 1), 4.10),
+        (date(2026, 12, 4), 4.18),
+    ]
+    url, kwargs = client.calls[0]
+    assert url == FRED_API_OBSERVATIONS
+    assert kwargs["params"] == {
+        "series_id": "EFFR",
+        "api_key": secret,
+        "file_type": "json",
+        "sort_order": "asc",
+    }
+    assert "observation_start" not in kwargs["params"]
+    with pytest.raises(ValueError, match="observations"):
+        parse_fred_json({"bad": 1}, "EFFR")
+    with pytest.raises(ValueError, match="无有效观测"):
+        parse_fred_json({"observations": [{"date": "2026-12-01", "value": "."}]}, "EFFR")
+
+
+def test_fred_json_api_incremental_daily_and_low_freq_lookback(registry, mock_http, monkeypatch, stamp):
+    secret = "unit_test_fred_key_inc_002"
+    monkeypatch.setenv("FRED_API_KEY", secret)
+    daily_path = registry.store.data_dir / "fred-cache" / "DGS10.csv"
+    old_stamp = stamp - timedelta(days=1)
+    merge_cache(
+        daily_path,
+        {"DGS10": {date(2026, 11, 20): 4.20, date(2026, 11, 23): 4.25, date(2026, 12, 4): 4.30}},
+        old_stamp,
+    )
+    gdp_path = registry.store.data_dir / "fred-cache" / "GDP.csv"
+    merge_cache(
+        gdp_path,
+        {"GDP": {date(2026, 1, 1): 28000.0, date(2026, 4, 1): 28300.0, date(2026, 7, 1): 28600.0}},
+        old_stamp,
+    )
+    client = mock_http([
+        {
+            "observations": [
+                {"date": "2026-11-23", "value": "4.27"},  # 官方修订覆盖旧值
+                {"date": "2026-12-04", "value": "4.30"},
+                {"date": "2026-12-07", "value": "4.35"},  # 新增观测
+            ]
+        },
+        {
+            "observations": [
+                {"date": "2026-07-01", "value": "28650.0"},  # 修订覆盖
+                {"date": "2026-10-01", "value": "28900.0"},  # 新增季度
+            ]
+        },
+    ])
+    source = FredSource(client, registry)
+    daily = source.fetch("DGS10", as_of=stamp.date())
+    assert daily.status == SourceStatus.LIVE
+    assert client.calls[0][0] == FRED_API_OBSERVATIONS
+    assert client.calls[0][1]["params"]["observation_start"] == (date(2026, 12, 4) - timedelta(days=35)).isoformat()
+    assert [(p.observation_date, p.value) for p in daily.data.points] == [
+        (date(2026, 11, 20), 4.20),
+        (date(2026, 11, 23), 4.27),
+        (date(2026, 12, 4), 4.30),
+        (date(2026, 12, 7), 4.35),
+    ]
+    with daily_path.open(newline="", encoding="utf-8-sig") as file:
+        rows = list(csv.DictReader(file))
+    assert [row["observation_date"] for row in rows] == ["2026-11-20", "2026-11-23", "2026-12-04", "2026-12-07"]
+    assert [float(row["DGS10"]) for row in rows] == [4.20, 4.27, 4.30, 4.35]
+
+    gdp = source.fetch("GDP", as_of=stamp.date())
+    assert gdp.status == SourceStatus.LIVE
+    assert client.calls[1][1]["params"]["observation_start"] == (date(2026, 7, 1) - timedelta(days=180)).isoformat()
+    assert [(p.observation_date, p.value) for p in gdp.data.points] == [
+        (date(2026, 1, 1), 28000.0),
+        (date(2026, 4, 1), 28300.0),
+        (date(2026, 7, 1), 28650.0),
+        (date(2026, 10, 1), 28900.0),
+    ]
+
+
+def test_fred_blank_api_key_keeps_csv_fallback(registry, mock_http, monkeypatch, stamp):
+    monkeypatch.setenv("FRED_API_KEY", "   ")
+    client = mock_http(["observation_date,SOFR\n2026-12-04,4.31\n"])
+    fetched = FredSource(client, registry).fetch("SOFR", as_of=stamp.date())
+    assert fetched.status == SourceStatus.LIVE
+    assert client.calls[0][0] == f"{FRED_CSV}?id=SOFR"
+    assert client.calls[0][1] == {}
+
+
+@pytest.mark.parametrize("failure_mode", [400, 403, 429, 500, "timeout"])
+def test_fred_json_api_error_never_leaks_key_and_never_hits_csv(
+    registry, monkeypatch, stamp, tmp_path, failure_mode,
+):
+    secret = "unit_test_super_secret_fred_key_xyz987"
+    monkeypatch.setenv("FRED_API_KEY", secret)
+    cache_path = registry.store.data_dir / "fred-cache" / "EFFR.csv"
+    merge_cache(cache_path, {"EFFR": {date(2026, 12, 4): 4.33}}, stamp - timedelta(hours=6))
+
+    leaked_url = f"{FRED_API_OBSERVATIONS}?series_id=EFFR&api_key={secret}&file_type=json&sort_order=asc"
+    requested_urls = []
+
+    def fake_get(url, **kwargs):
+        requested_urls.append(url)
+        if failure_mode == "timeout":
+            req = requests.Request("GET", leaked_url).prepare()
+            raise requests.Timeout(f"Read timed out requesting {leaked_url}", request=req)
+        resp = requests.Response()
+        resp.status_code = failure_mode
+        resp.reason = "Upstream Error"
+        resp.url = leaked_url
+        resp.request = requests.Request("GET", leaked_url).prepare()
+        return resp
+
+    session = MagicMock()
+    session.get.side_effect = fake_get
+    client = HttpClient(max_attempts=2, session_factory=lambda: session, sleep_fn=lambda _: None)
+
+    fetched = FredSource(client, registry).fetch("EFFR", as_of=stamp.date())
+    assert fetched.status == SourceStatus.CACHED
+    assert fetched.data.latest.value == 4.33
+    # 绝不再撞 fredgraph.csv
+    assert requested_urls and all(url == FRED_API_OBSERVATIONS for url in requested_urls)
+    assert all("fredgraph.csv" not in url for url in requested_urls)
+
+    # 1. SourceFetchResult.error 与脱敏函数输出绝不含原始 Key
+    assert fetched.health.error is not None
+    assert secret not in fetched.health.error
+    assert secret not in redact_secrets(leaked_url, secret)
+
+    # 2. health.json 落盘文件绝不含原始 Key
+    registry.save()
+    health_json_text = registry.store.path("health").read_text(encoding="utf-8")
+    assert secret not in health_json_text
+
+    # 3. view_model health 数据结构与前端渲染 HTML 绝不含原始 Key
+    inputs = build_fixture_inputs(stamp.date())
+    build = run_build(tmp_path / "out.json", registry.store.data_dir, fixture=True, save_state=False,
+                      as_of=stamp.date(), inputs=inputs)
+    # 将本次含脱敏错误记录注入视图模型再渲染验证
+    from mfc.view_model import build_view_model
+    merged_health = {**build.health, "fred:EFFR": fetched.health}
+    view_model = build_view_model(build.metrics, inputs, merged_health, built_at=stamp, fixture=True)
+    vm_text = json.dumps(view_model, ensure_ascii=False)
+    html_text = render_dashboard_html(view_model)
+    assert secret not in vm_text
+    assert secret not in html_text
+
+
+def test_fred_fetch_many_caps_concurrency_at_two(registry, monkeypatch, stamp):
+    monkeypatch.setenv("FRED_API_KEY", "unit_test_concurrency_key")
+    active = 0
+    peak = 0
+    lock = Lock()
+
+    class SlowClient:
+        def get(self, url, **kwargs):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            sleep(0.03)
+            with lock:
+                active -= 1
+            return type("Response", (), {
+                "json": lambda self: {"observations": [{"date": "2026-12-04", "value": "4.0"}]}
+            })()
+
+    ids = ("SOFR", "EFFR", "OBFR", "DGS2", "DGS10", "DGS30")
+    results = FredSource(SlowClient(), registry).fetch_many(ids, workers=8, as_of=stamp.date())
+    assert len(results) == len(ids)
+    assert all(item.status == SourceStatus.LIVE for item in results.values())
+    assert peak <= 2

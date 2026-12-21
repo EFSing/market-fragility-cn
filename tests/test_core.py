@@ -10,7 +10,7 @@ import requests
 
 from mfc.freshness import is_fresh, merge_priority_series, observation_age, splice_series
 from mfc.health import HealthRegistry, series_result
-from mfc.http_client import HttpClient
+from mfc.http_client import HttpClient, redact_secrets
 from mfc.models import SeriesPoint, SourceStatus, TimeSeries
 from mfc.state_store import STATE_FILES, StateStore
 
@@ -76,6 +76,79 @@ def test_http_sends_no_user_agent_on_wire():
             server.shutdown()
             thread.join(timeout=1)
     assert received == ["normal", None]
+
+
+def test_http_reuses_session_per_thread_and_isolates_across_threads():
+    created = []
+
+    def factory():
+        session = MagicMock()
+        session.get.return_value = make_response(200)
+        created.append(session)
+        return session
+
+    client = HttpClient(session_factory=factory)
+    client.get("https://example.invalid/1")
+    client.get("https://example.invalid/2")
+    assert len(created) == 1
+    assert created[0].get.call_count == 2
+
+    def worker():
+        client.get("https://example.invalid/3")
+
+    t = Thread(target=worker)
+    t.start()
+    t.join(timeout=2)
+    assert len(created) == 2
+    assert created[1].get.call_count == 1
+    client.close()
+    assert all(s.close.call_count == 1 for s in created)
+
+
+@pytest.mark.parametrize("code", [400, 403, 429, 500])
+def test_http_redacts_api_key_in_http_errors(code):
+    secret = "test_secret_fred_key_99887766"
+    leaked_url = f"https://api.stlouisfed.org/fred/series/observations?series_id=SOFR&api_key={secret}&file_type=json"
+    response = requests.Response()
+    response.status_code = code
+    response.reason = "Error"
+    response.url = leaked_url
+    response.request = requests.Request("GET", leaked_url).prepare()
+
+    session = MagicMock()
+    session.get.return_value = response
+    client = HttpClient(max_attempts=2, session_factory=lambda: session, sleep_fn=lambda _: None)
+    with pytest.raises(requests.HTTPError) as exc_info:
+        client.get(
+            "https://api.stlouisfed.org/fred/series/observations",
+            params={"series_id": "SOFR", "api_key": secret, "file_type": "json"},
+        )
+    assert secret not in str(exc_info.value)
+    assert "api_key=***" in str(exc_info.value)
+    assert secret not in exc_info.value.response.url
+    assert secret not in exc_info.value.request.url
+
+
+def test_http_redacts_api_key_in_timeout_errors():
+    secret = "test_secret_timeout_key_112233"
+    leaked_url = f"https://api.stlouisfed.org/fred/series/observations?api_key={secret}&series_id=EFFR"
+    req = requests.Request("GET", leaked_url).prepare()
+    timeout_exc = requests.Timeout(f"Read timed out for {leaked_url}", request=req)
+
+    session = MagicMock()
+    session.get.side_effect = timeout_exc
+    client = HttpClient(max_attempts=1, session_factory=lambda: session, sleep_fn=lambda _: None)
+    with pytest.raises(requests.Timeout) as exc_info:
+        client.get(
+            "https://api.stlouisfed.org/fred/series/observations",
+            params={"api_key": secret, "series_id": "EFFR"},
+        )
+    assert secret not in str(exc_info.value)
+    assert "api_key=***" in str(exc_info.value)
+    assert secret not in exc_info.value.request.url
+    assert redact_secrets(f"url={leaked_url}", secret) == (
+        "url=https://api.stlouisfed.org/fred/series/observations?api_key=***&series_id=EFFR"
+    )
 
 
 def test_observation_freshness_uses_calendar_days():

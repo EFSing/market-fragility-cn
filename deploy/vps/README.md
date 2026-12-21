@@ -28,7 +28,10 @@ TZ=Asia/Shanghai
 MFCN_MIN_LIVE_OR_CACHED=10
 MFCN_INCLUDE_HEALTH=0
 MFCN_RETRY_ENABLED=1
+FRED_API_KEY=
 ~~~
+
+`FRED_API_KEY` 可选，建议配置免费申请的 FRED API Key。配置后 FRED 采集自动切换至官方 JSON API 并按本地缓存做增量拉取（日/周频回看 35 天、月/季频回看 180 天以覆盖官方修订），避免云主机访问 `fredgraph.csv` 触发 403；留空时兼容沿用 `fredgraph.csv`。
 
 4. 将服务文件安装到 systemd 后，可由部署负责人手动启动一次服务创建页面分支。分支首次出现后，在目标仓库的 **Settings → Pages** 中选择 **Deploy from a branch**，设置为 `gh-pages` 与 `/(root)`。可选 `MFCN_INCLUDE_HEALTH=1` 会在页面旁发布只含汇总计数和发布时间的 `health-summary.json`。 [GitHub Deploy Keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys) · [GitHub Pages 发布分支](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
