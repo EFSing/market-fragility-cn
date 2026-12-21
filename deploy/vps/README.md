@@ -48,7 +48,7 @@ AI 总结也从 `/etc/market-fragility-cn.env` 读取可选配置。
 - **低谷硬门禁**：工作日 `00:00–09:00`、`12:00–14:00`、`18:00–24:00` 及周末全天为低谷；工作日 `09:00–12:00` 与 `14:00–18:00` 一律跳过（返回 `peak_hours`），仅 `--force-ai-summary` 可手动突破。
 - **四类实质变化触发**（剔除 `as_of`、日历倒计时及微幅噪音，满足任一即可）：
   1. **核心状态切换**：`fsi`、`fragility_chain`（含阶段）、`corporate_private_credit`、`ai_capex_sensitivity`、`lpi_regime`、`funding_pressure`、`yield_curve_2y10y` 任一变化（双向）。其中前四项主线**升级进入 `elevated` / `stress` / `confirmed`**（严格高于基准）走 `alert_upgrade` 快车道，其余记为 `status_change`。
-  2. **关键指标显著跳动 / 显著异常清单变化**：`|ΔFSI| >= 0.25`、`|ΔLPI| >= 0.15`、`|ΔVIX| >= 1.5`、`|ΔHY OAS| >= 10 bp`、`|ΔSOFR-IORB| >= 5 bp`、`|Δ10Y-2Y| >= 8 bp`、`|ΔDIX| >= 2.0 个百分点`（`metric_shift`），或 `notable_indicators` 集合新增/消退（`notable_change`）。
+  2. **关键指标显著跳动 / 显著异常清单变化**：`|ΔFSI| >= 5.0`、`|ΔLPI| >= 5.0`、`|ΔVIX| >= 1.5`、`|ΔHY OAS| >= 10 bp`、`|ΔSOFR-IORB| >= 5 bp`、`|Δ10Y-2Y| >= 8 bp`、`|ΔDIX| >= 2.0 个百分点`（`metric_shift`），或 `notable_indicators` 集合新增/消退（`notable_change`）。
   3. **数据底座大幅修复**：降级源（`cached + stale + unavailable`）总数较基准减少 `>= 5` 个（`data_recovery`）。
   4. **新交易日收盘**：`market_close_date` 严格推进（`new_market_close`），保证每个美股交易日收盘后至少刷新一次；周末及休市日不推进则零调用。
 - **防抖冷却与单日上限**：`alert_upgrade` 冷却 `30 分钟`，其余触发冷却 `3 小时`；按北京时间自然日硬上限 `4 次/天`（`daily_limit_reached`）。

@@ -191,8 +191,8 @@ def test_other_core_status_changes_trigger_normal_status_change(change):
 
 
 @pytest.mark.parametrize("metric,delta,should_trigger", [
-    ("fsi", 0.249, False), ("fsi", 0.25, True), ("fsi", -0.25, True),
-    ("lpi", 0.149, False), ("lpi", 0.15, True), ("lpi", -0.15, True),
+    ("fsi", 4.9, False), ("fsi", 4.99, False), ("fsi", 5.0, True), ("fsi", -5.0, True),
+    ("lpi", 4.9, False), ("lpi", 4.99, False), ("lpi", 5.0, True), ("lpi", -5.0, True),
     ("vix", 1.49, False), ("vix", 1.5, True), ("vix", -1.5, True),
     ("hy_oas_bp", 9.99, False), ("hy_oas_bp", 10.0, True), ("hy_oas_bp", -10.0, True),
     ("sofr_iorb_bp", 4.99, False), ("sofr_iorb_bp", 5.0, True), ("sofr_iorb_bp", -5.0, True),
