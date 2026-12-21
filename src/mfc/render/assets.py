@@ -2627,6 +2627,54 @@ main { padding-bottom: 56px; }
   justify-content: space-between;
   gap: 8px;
 }
+.chart-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 2px 4px 6px;
+  min-width: 0;
+}
+.chart-segmented {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  max-width: 100%;
+}
+.chart-segmented button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 650;
+  line-height: 1.3;
+  padding: 3px 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+  min-height: 24px;
+  transition: all 0.14s ease;
+}
+.chart-segmented button:hover { color: var(--text); }
+.chart-segmented button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--accent);
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-sm);
+}
+.chart-windows {
+  margin-left: auto;
+}
+.inspector-empty-note {
+  color: var(--muted);
+  font-style: normal;
+  font-size: 0.73rem;
+}
 .chart-inspector {
   display: flex;
   align-items: flex-start;
@@ -3209,6 +3257,9 @@ footer strong { color: var(--text-body); }
   }
   .factor-dates, .health-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
   .chart-panel { padding: 10px 4px 2px; }
+  .chart-controls { margin: 2px 2px 5px; gap: 5px; }
+  .chart-windows { margin-left: 0; }
+  .chart-segmented button { padding: 4px 8px; min-height: 26px; font-size: 0.71rem; }
   .chart-inspector {
     flex-direction: column;
     align-items: stretch;
@@ -3486,122 +3537,193 @@ document.addEventListener('DOMContentLoaded', async () => {
     return '#dc2626';
   };
 
-  const buildChartState = (id, spec, panelEl, targetEl) => {
-    if (!spec || !Array.isArray(spec.data) || spec.data.length === 0) return null;
-    const layout = spec.layout || {};
-    const axisType = (layout.xaxis && layout.xaxis.type) || 'date';
-    const hasYAxis2 = Boolean(layout.yaxis2);
-    const fallbackUnit = (layout.yaxis && layout.yaxis.title && layout.yaxis.title.text) || '';
-    const fallbackUnit2 = (layout.yaxis2 && layout.yaxis2.title && layout.yaxis2.title.text) || '';
-    const traces = spec.data;
-    const isHeatmap = traces.length === 1 && traces[0].type === 'heatmap';
-    const isStackedBar = layout.barmode === 'relative' && traces.every((t) => t.type === 'bar');
-    const useOverlay = !isHeatmap && !isStackedBar;
-    const baseShapes = clone(Array.isArray(layout.shapes) ? layout.shapes : []);
-    const rawAttrHeight = targetEl ? Number(targetEl.dataset.chartHeight) : NaN;
-    const fixedHeight = Number.isFinite(rawAttrHeight) && rawAttrHeight > 0
-      ? rawAttrHeight
-      : (Number.isFinite(Number(layout.height)) && Number(layout.height) > 0 ? Number(layout.height) : 270);
-    const legendCount = layout.showlegend === false
-      ? 0
-      : traces.filter((t) => t && t.showlegend !== false).length;
-    const desktopMargin = clone(layout.margin || { l: 66, r: 30, t: 34, b: 48 });
-    const desktopXAxis = layout.xaxis || {};
-    const desktopYAxis = layout.yaxis || {};
-    const desktopYAxis2 = layout.yaxis2 || null;
-    const desktopLegend = layout.legend || {};
-    let xList = [];
+  const formatRebasedNumber = (val) => {
+    if (!Number.isFinite(val)) return '—';
+    const delta = val - 100;
+    const sign = delta >= 0 ? '+' : '';
+    return `${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} 点（${sign}${delta.toFixed(1)}%）`;
+  };
 
+  const estimateLegendRows = (labels, usableWidth, isNarrow) => {
+    if (!Array.isArray(labels) || labels.length === 0) return 0;
+    const maxW = Math.max(isNarrow ? 150 : 180, usableWidth);
+    const cjkW = isNarrow ? 10.5 : 11.2;
+    const asciiW = isNarrow ? 6.4 : 6.8;
+    const itemPad = isNarrow ? 36 : 38;
+    let rows = 1;
+    let rowW = 0;
+    for (const label of labels) {
+      let w = itemPad;
+      const text = String(label || '');
+      for (const ch of text) {
+        w += ch.charCodeAt(0) > 127 ? cjkW : asciiW;
+      }
+      if (rowW > 0 && rowW + w > maxW) {
+        rows += 1;
+        rowW = w;
+      } else {
+        rowW += w;
+      }
+    }
+    return rows;
+  };
+
+  const buildXListFromTraces = (state, traces) => {
+    const { axisType, isHeatmap, fallbackUnit, fallbackUnit2, isRebased } = state;
     if (isHeatmap) {
       const tr = traces[0];
       const xs = Array.isArray(tr.x) ? tr.x : [];
       const zs = Array.isArray(tr.z) && Array.isArray(tr.z[0]) ? tr.z[0] : [];
       const unit = tr.meta && 'unit' in tr.meta ? String(tr.meta.unit) : fallbackUnit;
       const name = String(tr.name || '净持仓分位');
+      const list = [];
       for (let i = 0; i < xs.length; i += 1) {
         const zv = zs[i];
         if (!Number.isFinite(zv)) continue;
-        xList.push({
+        list.push({
           key: String(xs[i]),
           raw: xs[i],
           label: String(xs[i]),
           ts: NaN,
           dayKey: null,
           num: i,
-          items: [{ color: heatDotColor(zv), name, val: zv, unit, note: null }],
+          items: [{ traceIndex: 0, color: heatDotColor(zv), name, val: zv, unit, note: null, yaxis: 'y' }],
         });
       }
-    } else {
-      const map = new Map();
-      for (const tr of traces) {
-        const xs = Array.isArray(tr.x) ? tr.x : [];
-        const ys = Array.isArray(tr.y) ? tr.y : [];
-        const custom = Array.isArray(tr.customdata) ? tr.customdata : [];
-        const trYAxis = tr.yaxis || 'y';
-        const unit = tr.meta && 'unit' in tr.meta
-          ? String(tr.meta.unit)
-          : (trYAxis === 'y2' ? fallbackUnit2 : fallbackUnit);
-        const markerColor = tr.marker && tr.marker.color;
-        const lineColor = tr.line && tr.line.color;
-        const trName = String(tr.name || '');
-        for (let i = 0; i < xs.length; i += 1) {
-          const yv = ys[i];
-          if (!Number.isFinite(yv)) continue;
-          const xv = xs[i];
-          const key = axisType === 'linear' ? Number(xv) : String(xv);
-          let entry = map.get(key);
-          if (!entry) {
-            entry = {
-              key,
-              raw: xv,
-              label: formatXLabel(xv, axisType),
-              ts: axisType === 'date' ? parseTs(xv) : NaN,
-              dayKey: axisType === 'date' ? String(xv).slice(0, 10) : null,
-              num: axisType === 'linear' ? Number(xv) : NaN,
-              items: [],
-            };
-            map.set(key, entry);
-          }
-          let color = '#0f766e';
-          if (Array.isArray(markerColor) && markerColor[i]) color = String(markerColor[i]);
-          else if (typeof markerColor === 'string') color = markerColor;
-          else if (typeof lineColor === 'string') color = lineColor;
-          const note = i < custom.length && custom[i] ? String(custom[i]) : null;
-          entry.items.push({ color, name: trName, val: yv, unit, note, yaxis: trYAxis });
-        }
-      }
-      xList = Array.from(map.values());
-      if (axisType === 'date') {
-        xList.sort((a, b) => (a.ts - b.ts) || String(a.raw).localeCompare(String(b.raw)));
-      } else if (axisType === 'linear') {
-        xList.sort((a, b) => a.num - b.num);
-      }
+      return list;
     }
 
-    if (xList.length === 0) return null;
-    const inspectorEl = panelEl ? panelEl.querySelector(`[data-inspector-for="${id}"]`) : null;
-    return {
+    const map = new Map();
+    for (let ti = 0; ti < traces.length; ti += 1) {
+      const tr = traces[ti];
+      const xs = Array.isArray(tr.x) ? tr.x : [];
+      const ys = Array.isArray(tr.y) ? tr.y : [];
+      const custom = Array.isArray(tr.customdata) ? tr.customdata : [];
+      const trYAxis = tr.yaxis || 'y';
+      const unit = tr.meta && 'unit' in tr.meta
+        ? String(tr.meta.unit)
+        : (trYAxis === 'y2' ? fallbackUnit2 : fallbackUnit);
+      const markerColor = tr.marker && tr.marker.color;
+      const lineColor = tr.line && tr.line.color;
+      const trName = String(tr.name || '');
+      for (let i = 0; i < xs.length; i += 1) {
+        const yv = ys[i];
+        if (!Number.isFinite(yv)) continue;
+        const xv = xs[i];
+        const key = axisType === 'linear' ? Number(xv) : String(xv);
+        let entry = map.get(key);
+        if (!entry) {
+          entry = {
+            key,
+            raw: xv,
+            label: formatXLabel(xv, axisType),
+            ts: axisType === 'date' ? parseTs(xv) : NaN,
+            dayKey: axisType === 'date' ? String(xv).slice(0, 10) : null,
+            num: axisType === 'linear' ? Number(xv) : NaN,
+            items: [],
+          };
+          map.set(key, entry);
+        }
+        let color = '#0f766e';
+        if (Array.isArray(markerColor) && markerColor[i]) color = String(markerColor[i]);
+        else if (typeof markerColor === 'string') color = markerColor;
+        else if (typeof lineColor === 'string') color = lineColor;
+        const note = !isRebased && i < custom.length && custom[i] ? String(custom[i]) : null;
+        entry.items.push({ traceIndex: ti, color, name: trName, val: yv, unit, note, yaxis: trYAxis });
+      }
+    }
+    const list = Array.from(map.values());
+    if (axisType === 'date') {
+      list.sort((a, b) => (a.ts - b.ts) || String(a.raw).localeCompare(String(b.raw)));
+    } else if (axisType === 'linear') {
+      list.sort((a, b) => a.num - b.num);
+    }
+    return list;
+  };
+
+  const buildChartState = (id, spec, panelEl, targetEl) => {
+    if (!spec || !Array.isArray(spec.data) || spec.data.length === 0) return null;
+    const layout = spec.layout || {};
+    const meta = spec.mfc_meta || {};
+    const axisType = (layout.xaxis && layout.xaxis.type) || 'date';
+    const hasYAxis2 = Boolean(layout.yaxis2);
+    const fallbackUnit = (layout.yaxis && layout.yaxis.title && layout.yaxis.title.text) || '';
+    const fallbackUnit2 = (layout.yaxis2 && layout.yaxis2.title && layout.yaxis2.title.text) || '';
+    const rawTraces = clone(spec.data);
+    const workingTraces = clone(spec.data);
+    const traceVisible = rawTraces.map((t) => Boolean(t && t.visible !== 'legendonly' && t.visible !== false));
+    const isHeatmap = rawTraces.length === 1 && rawTraces[0].type === 'heatmap';
+    const isStackedBar = layout.barmode === 'relative' && rawTraces.every((t) => t.type === 'bar');
+    const useOverlay = !isHeatmap && !isStackedBar;
+    const baseShapes = clone(Array.isArray(layout.shapes) ? layout.shapes : []);
+    const baseAnnotations = clone(Array.isArray(layout.annotations) ? layout.annotations : []);
+    const currentXRange = layout.xaxis && Array.isArray(layout.xaxis.range) && layout.xaxis.range.length === 2
+      ? [...layout.xaxis.range]
+      : null;
+    const rawAttrHeight = targetEl ? Number(targetEl.dataset.chartHeight) : NaN;
+    const fixedHeight = Number.isFinite(rawAttrHeight) && rawAttrHeight > 0
+      ? rawAttrHeight
+      : (Number.isFinite(Number(layout.height)) && Number(layout.height) > 0 ? Number(layout.height) : 310);
+    const traceLabels = layout.showlegend === false
+      ? []
+      : rawTraces.filter((t) => t && t.showlegend !== false).map((t) => String(t.name || ''));
+    const legendCount = traceLabels.length;
+    const desktopMargin = clone(layout.margin || { l: 66, r: hasYAxis2 ? 72 : 30, t: 36, b: 50 });
+    const desktopXAxis = layout.xaxis || {};
+    const desktopYAxis = layout.yaxis || {};
+    const desktopYAxis2 = layout.yaxis2 || null;
+    const desktopLegend = layout.legend || {};
+    const rebaseCfg = meta.rebase || null;
+    const isRebased = Boolean(rebaseCfg);
+    const views = Array.isArray(meta.views) ? meta.views : [];
+    const activeView = meta.default_view || (views[0] ? views[0].id : '');
+    const timeWindows = Array.isArray(meta.time_windows) ? meta.time_windows : [];
+    const activeWindow = meta.default_window || '';
+    const state = {
       id,
       spec,
+      meta,
       axisType,
+      fallbackUnit,
+      fallbackUnit2,
+      rawTraces,
+      workingTraces,
+      traceVisible,
       isHeatmap,
+      isStackedBar,
       hasYAxis2,
       useOverlay,
       baseShapes,
-      xList,
-      overlayIndex: traces.length,
-      overlayIndex2: hasYAxis2 ? traces.length + 1 : -1,
-      currentIndex: xList.length - 1,
+      baseAnnotations,
+      currentXRange,
+      yMode: meta.y_mode || 'keep',
+      yFloor: meta.y_floor !== undefined ? meta.y_floor : null,
+      y2Mode: meta.y2_mode || (hasYAxis2 ? 'adaptive' : 'keep'),
+      y2Floor: meta.y2_floor !== undefined ? meta.y2_floor : null,
+      yPad: Number.isFinite(Number(meta.y_pad)) ? Number(meta.y_pad) : 0.10,
+      nearRefs: Array.isArray(meta.near_refs) ? meta.near_refs : [],
+      rebaseCfg,
+      isRebased,
+      views,
+      activeView,
+      timeWindows,
+      activeWindow,
+      sharedRangeGroup: meta.shared_range_group || null,
+      xList: [],
+      overlayIndex: rawTraces.length,
+      overlayIndex2: hasYAxis2 ? rawTraces.length + 1 : -1,
+      currentIndex: 0,
       panelEl,
       targetEl,
       fixedHeight,
       lastWidth: 0,
+      traceLabels,
       legendCount,
       desktopMargin,
       desktopX: {
         tickangle: desktopXAxis.tickangle !== undefined ? desktopXAxis.tickangle : 'auto',
         nticks: desktopXAxis.nticks !== undefined ? desktopXAxis.nticks : 6,
-        automargin: desktopXAxis.automargin !== undefined ? desktopXAxis.automargin : true,
+        automargin: false,
         tickfontSize: (desktopXAxis.tickfont && desktopXAxis.tickfont.size) || 10.5,
         titleStandoff: (desktopXAxis.title && desktopXAxis.title.standoff) || 10,
       },
@@ -3622,13 +3744,218 @@ document.addEventListener('DOMContentLoaded', async () => {
         yanchor: desktopLegend.yanchor || 'bottom',
         fontSize: (desktopLegend.font && desktopLegend.font.size) || 10.5,
       },
-      inspectorEl,
-      readoutEl: inspectorEl ? inspectorEl.querySelector('[data-inspector-readout]') : null,
-      prevBtn: inspectorEl ? inspectorEl.querySelector('[data-step="-1"]') : null,
-      nextBtn: inspectorEl ? inspectorEl.querySelector('[data-step="1"]') : null,
-      latestBtn: inspectorEl ? inspectorEl.querySelector('[data-step="latest"]') : null,
+      inspectorEl: panelEl ? panelEl.querySelector(`[data-inspector-for="${id}"]`) : null,
+      readoutEl: null,
+      prevBtn: null,
+      nextBtn: null,
+      latestBtn: null,
+      viewButtons: panelEl ? Array.from(panelEl.querySelectorAll('[data-chart-view]')) : [],
+      windowButtons: panelEl ? Array.from(panelEl.querySelectorAll('[data-chart-window]')) : [],
       lastPlotlyClickAt: 0,
     };
+    state.xList = buildXListFromTraces(state, workingTraces);
+    if (state.xList.length === 0) return null;
+    state.currentIndex = state.xList.length - 1;
+    state.readoutEl = state.inspectorEl ? state.inspectorEl.querySelector('[data-inspector-readout]') : null;
+    state.prevBtn = state.inspectorEl ? state.inspectorEl.querySelector('[data-step="-1"]') : null;
+    state.nextBtn = state.inspectorEl ? state.inspectorEl.querySelector('[data-step="1"]') : null;
+    state.latestBtn = state.inspectorEl ? state.inspectorEl.querySelector('[data-step="latest"]') : null;
+    return state;
+  };
+
+  const computeAxisRange = (state, axisKey, xRange) => {
+    const mode = axisKey === 'y2' ? state.y2Mode : state.yMode;
+    const floor = axisKey === 'y2' ? state.y2Floor : state.yFloor;
+    if (!mode || mode === 'keep' || state.isHeatmap) return null;
+    const hasWindow = state.axisType === 'date' && Array.isArray(xRange) && xRange.length === 2;
+    const startDay = hasWindow ? String(xRange[0]).slice(0, 10) : null;
+    const endDay = hasWindow ? String(xRange[1]).slice(0, 10) : null;
+
+    const collectValues = (restrictWindow) => {
+      if (state.isStackedBar && axisKey === 'y') {
+        const buckets = new Map();
+        for (let ti = 0; ti < state.workingTraces.length; ti += 1) {
+          if (state.traceVisible[ti] === false) continue;
+          const tr = state.workingTraces[ti];
+          if ((tr.yaxis || 'y') !== 'y') continue;
+          const xs = Array.isArray(tr.x) ? tr.x : [];
+          const ys = Array.isArray(tr.y) ? tr.y : [];
+          for (let i = 0; i < xs.length; i += 1) {
+            const v = ys[i];
+            if (!Number.isFinite(v)) continue;
+            const d = String(xs[i]).slice(0, 10);
+            if (restrictWindow && startDay && endDay && (d < startDay || d > endDay)) continue;
+            const key = String(xs[i]);
+            let acc = buckets.get(key);
+            if (!acc) {
+              acc = { pos: 0, neg: 0 };
+              buckets.set(key, acc);
+            }
+            if (v >= 0) acc.pos += v;
+            else acc.neg += v;
+          }
+        }
+        const vals = [];
+        for (const acc of buckets.values()) {
+          vals.push(acc.pos, acc.neg);
+        }
+        return vals;
+      }
+
+      const vals = [];
+      for (let ti = 0; ti < state.workingTraces.length; ti += 1) {
+        if (state.traceVisible[ti] === false) continue;
+        const tr = state.workingTraces[ti];
+        if ((tr.yaxis || 'y') !== axisKey) continue;
+        const xs = Array.isArray(tr.x) ? tr.x : [];
+        const ys = Array.isArray(tr.y) ? tr.y : [];
+        for (let i = 0; i < xs.length; i += 1) {
+          const v = ys[i];
+          if (!Number.isFinite(v)) continue;
+          if (restrictWindow && startDay && endDay) {
+            const d = String(xs[i]).slice(0, 10);
+            if (d < startDay || d > endDay) continue;
+          }
+          vals.push(v);
+        }
+      }
+      return vals;
+    };
+
+    let vals = collectValues(hasWindow);
+    if (!vals.length && hasWindow) {
+      vals = collectValues(false);
+    }
+    if (!vals.length) return null;
+
+    let dMin = vals[0];
+    let dMax = vals[0];
+    for (let i = 1; i < vals.length; i += 1) {
+      if (vals[i] < dMin) dMin = vals[i];
+      if (vals[i] > dMax) dMax = vals[i];
+    }
+
+    if (mode === 'fixed_score') {
+      return [dMin <= 1 ? -2 : 0, Math.max(102, dMax > 100 ? dMax + 2 : 102)];
+    }
+
+    if (mode === 'tozero_adaptive') {
+      if (dMin >= 0) {
+        return [0, dMax <= 0 ? 1 : dMax * 1.12];
+      }
+      if (dMax <= 0) {
+        return [dMin * 1.12, 0];
+      }
+      const pad = (dMax - dMin) * state.yPad;
+      return [dMin - pad, dMax + pad];
+    }
+
+    // adaptive
+    const span = dMax - dMin;
+    let low;
+    let high;
+    if (span < 1e-9) {
+      const half = Math.max(Math.abs(dMin) * 0.05, 1e-3);
+      low = dMin - half;
+      high = dMax + half;
+    } else {
+      let refMin = dMin;
+      let refMax = dMax;
+      for (const ref of state.nearRefs) {
+        if ((ref.axis || 'y') !== axisKey) continue;
+        const ry = Number(ref.y);
+        if (!Number.isFinite(ry)) continue;
+        const dist = ry < dMin ? dMin - ry : (ry > dMax ? ry - dMax : 0);
+        const tol = Math.max(span * 0.65, Number(ref.tol) || 0);
+        if (dist <= tol) {
+          refMin = Math.min(refMin, ry);
+          refMax = Math.max(refMax, ry);
+        }
+      }
+      const pad = Math.max((refMax - refMin) * state.yPad, 1e-4);
+      low = refMin - pad;
+      high = refMax + pad;
+    }
+    if (floor !== null && floor !== undefined && dMin >= floor) {
+      low = Math.max(floor, low);
+    }
+    return [low, high];
+  };
+
+  const buildVisibleAnnotations = (state, yRange, y2Range) => {
+    return state.baseAnnotations.map((ann) => {
+      const copy = clone(ann);
+      const yVal = Number(copy.y);
+      const axisRange = copy.yref === 'y2' ? y2Range : ((!copy.yref || copy.yref === 'y') ? yRange : null);
+      if (Number.isFinite(yVal) && Array.isArray(axisRange) && axisRange.length === 2) {
+        copy.visible = yVal >= axisRange[0] && yVal <= axisRange[1];
+      }
+      return copy;
+    });
+  };
+
+  const appendAxisRescaleToPayload = (state, payload, xRange) => {
+    const yRange = computeAxisRange(state, 'y', xRange);
+    const y2Range = state.hasYAxis2 ? computeAxisRange(state, 'y2', xRange) : null;
+    if (yRange) {
+      payload['yaxis.range'] = yRange;
+      payload['yaxis.autorange'] = false;
+      payload['yaxis.rangemode'] = 'normal';
+    }
+    if (y2Range) {
+      payload['yaxis2.range'] = y2Range;
+      payload['yaxis2.autorange'] = false;
+      payload['yaxis2.rangemode'] = 'normal';
+    }
+    if (state.baseAnnotations.length > 0 && (yRange || y2Range)) {
+      payload.annotations = buildVisibleAnnotations(state, yRange, y2Range);
+    }
+    return { yRange, y2Range };
+  };
+
+  const rebaseChartTraces = (state, xRange) => {
+    if (!state.isRebased) return;
+    const prevKey = state.xList[state.currentIndex] ? state.xList[state.currentIndex].key : null;
+    const startDay = Array.isArray(xRange) && xRange.length === 2 ? String(xRange[0]).slice(0, 10) : null;
+    const baseTarget = Number(state.rebaseCfg && state.rebaseCfg.base) || 100;
+    for (let ti = 0; ti < state.rawTraces.length; ti += 1) {
+      const rawTr = state.rawTraces[ti];
+      const xs = Array.isArray(rawTr.x) ? rawTr.x : [];
+      const ys = Array.isArray(rawTr.y) ? rawTr.y : [];
+      let baseVal = null;
+      if (startDay) {
+        for (let i = 0; i < xs.length; i += 1) {
+          const yv = ys[i];
+          if (Number.isFinite(yv) && Math.abs(yv) > 1e-12 && String(xs[i]).slice(0, 10) >= startDay) {
+            baseVal = yv;
+            break;
+          }
+        }
+      }
+      if (baseVal === null) {
+        for (let i = 0; i < ys.length; i += 1) {
+          if (Number.isFinite(ys[i]) && Math.abs(ys[i]) > 1e-12) {
+            baseVal = ys[i];
+            break;
+          }
+        }
+      }
+      const nextY = ys.map((yv) => (baseVal !== null && Number.isFinite(yv) ? (baseTarget * yv) / baseVal : yv));
+      const nextCustom = nextY.map((yv) => {
+        if (!Number.isFinite(yv)) return '';
+        const d = yv - baseTarget;
+        return `${d >= 0 ? '+' : ''}${d.toFixed(1)}%`;
+      });
+      state.workingTraces[ti].y = nextY;
+      state.workingTraces[ti].customdata = nextCustom;
+    }
+    state.xList = buildXListFromTraces(state, state.workingTraces);
+    if (prevKey !== null) {
+      const matched = state.xList.findIndex((e) => e.key === prevKey);
+      state.currentIndex = matched >= 0 ? matched : Math.max(0, state.xList.length - 1);
+    } else {
+      state.currentIndex = Math.max(0, state.xList.length - 1);
+    }
   };
 
   const buildPinShapes = (state, idx) => {
@@ -3669,7 +3996,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const entry = state.xList[idx];
     const primary = { hx: [], hy: [], hc: [] };
     const secondary = { hx: [], hy: [], hc: [] };
+    if (!entry) return { primary, secondary };
     for (const item of entry.items) {
+      if (state.traceVisible[item.traceIndex] === false) continue;
       const bucket = item.yaxis === 'y2' ? secondary : primary;
       bucket.hx.push(entry.raw);
       bucket.hy.push(item.val);
@@ -3692,34 +4021,48 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const itemsWrap = document.createElement('span');
     itemsWrap.className = 'inspector-items';
-    for (const item of entry.items) {
-      const itemEl = document.createElement('span');
-      itemEl.className = 'inspector-item';
+    const anyTraceVisible = state.traceVisible.some((v) => v !== false);
+    const visibleItems = entry.items.filter((item) => state.traceVisible[item.traceIndex] !== false);
+    if (!anyTraceVisible) {
+      const note = document.createElement('span');
+      note.className = 'inspector-empty-note';
+      note.textContent = '当前所有曲线已隐藏（点击图例恢复）';
+      itemsWrap.appendChild(note);
+    } else if (!visibleItems.length) {
+      const note = document.createElement('span');
+      note.className = 'inspector-empty-note';
+      note.textContent = '该观测点暂无可见曲线读数';
+      itemsWrap.appendChild(note);
+    } else {
+      for (const item of visibleItems) {
+        const itemEl = document.createElement('span');
+        itemEl.className = 'inspector-item';
 
-      const dot = document.createElement('span');
-      dot.className = 'inspector-dot';
-      dot.style.background = item.color;
-      itemEl.appendChild(dot);
+        const dot = document.createElement('span');
+        dot.className = 'inspector-dot';
+        dot.style.background = item.color;
+        itemEl.appendChild(dot);
 
-      if (item.name) {
-        const nameEl = document.createElement('span');
-        nameEl.className = 'inspector-name';
-        nameEl.textContent = item.name;
-        itemEl.appendChild(nameEl);
+        if (item.name) {
+          const nameEl = document.createElement('span');
+          nameEl.className = 'inspector-name';
+          nameEl.textContent = item.name;
+          itemEl.appendChild(nameEl);
+        }
+
+        const valEl = document.createElement('span');
+        valEl.className = 'inspector-val';
+        valEl.textContent = state.isRebased ? formatRebasedNumber(item.val) : formatNumber(item.val, item.unit);
+        itemEl.appendChild(valEl);
+
+        if (item.note) {
+          const noteEl = document.createElement('span');
+          noteEl.className = 'inspector-note';
+          noteEl.textContent = item.note;
+          itemEl.appendChild(noteEl);
+        }
+        itemsWrap.appendChild(itemEl);
       }
-
-      const valEl = document.createElement('span');
-      valEl.className = 'inspector-val';
-      valEl.textContent = formatNumber(item.val, item.unit);
-      itemEl.appendChild(valEl);
-
-      if (item.note) {
-        const noteEl = document.createElement('span');
-        noteEl.className = 'inspector-note';
-        noteEl.textContent = item.note;
-        itemEl.appendChild(noteEl);
-      }
-      itemsWrap.appendChild(itemEl);
     }
     frag.appendChild(itemsWrap);
     state.readoutEl.replaceChildren(frag);
@@ -3820,7 +4163,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   // 三腿联动控制状态提前声明，供步进自动平移与范围切换互调
-  const rangeButtons = Array.from(document.querySelectorAll('[data-range]'));
+  const rangeButtons = Array.from(document.querySelectorAll('#funding-pressure [data-range]'));
   const fundingSection = document.getElementById('funding-pressure');
   let syncing = false;
   let activeRange = '6M';
@@ -3840,8 +4183,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const startMs = entry.ts < r0 ? entry.ts - pad : entry.ts + pad - span;
         const endMs = startMs + span;
         pannedRange = [new Date(startMs).toISOString().slice(0, 10), new Date(endMs).toISOString().slice(0, 10)];
+        state.currentXRange = [...pannedRange];
         relayoutPayload['xaxis.range'] = pannedRange;
         relayoutPayload['xaxis.autorange'] = false;
+        appendAxisRescaleToPayload(state, relayoutPayload, pannedRange);
       }
     }
     try {
@@ -3899,14 +4244,29 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const NARROW_WIDTH = 520;
 
+  const getTargetPlotArea = (state, isNarrow) => {
+    if (state.isHeatmap) return isNarrow ? 155 : 165;
+    if (isNarrow) return 196;
+    return fundingSet.has(state.id) ? 202 : 222;
+  };
+
   const getResponsiveConfig = (state, width) => {
     if (width >= NARROW_WIDTH) {
+      const margin = clone(state.desktopMargin);
+      margin.r = state.hasYAxis2 ? Math.max(72, margin.r || 72) : (margin.r || 30);
+      margin.b = state.isHeatmap ? 34 : (margin.b || 50);
+      const usableW = Math.max(180, width - margin.l - margin.r);
+      const rows = estimateLegendRows(state.traceLabels, usableW, false);
+      margin.t = rows === 0 ? 18 : (rows === 1 ? 46 : 22 + rows * 22);
+      const targetPlotArea = getTargetPlotArea(state, false);
+      const height = Math.max(state.fixedHeight, targetPlotArea + margin.t + margin.b);
       return {
         isNarrow: false,
-        margin: clone(state.desktopMargin),
+        height,
+        margin,
         xTickAngle: state.desktopX.tickangle,
         xNTicks: state.desktopX.nticks,
-        xAutomargin: state.desktopX.automargin,
+        xAutomargin: false,
         xTickFontSize: state.desktopX.tickfontSize,
         xTitleStandoff: state.desktopX.titleStandoff,
         yTickFontSize: state.desktopY.tickfontSize,
@@ -3915,25 +4275,26 @@ document.addEventListener('DOMContentLoaded', async () => {
         y2TickFontSize: state.desktopY2 ? state.desktopY2.tickfontSize : 10.5,
         y2TitleText: state.desktopY2 ? state.desktopY2.titleText : '',
         y2TitleStandoff: state.desktopY2 ? state.desktopY2.titleStandoff : 6,
-        legendY: state.desktopLegend.y,
-        legendYAnchor: state.desktopLegend.yanchor,
+        legendY: 1.02,
+        legendYAnchor: 'bottom',
         legendFontSize: state.desktopLegend.fontSize,
       };
     }
-    let topMargin;
-    if (state.legendCount === 0) topMargin = 16;
-    else if (state.legendCount <= 2) topMargin = 38;
-    else if (state.legendCount <= 4) topMargin = 56;
-    else topMargin = 72;
 
     const margin = state.isHeatmap
-      ? { l: 66, r: 46, t: topMargin, b: 32 }
+      ? { l: 66, r: 46, t: 16, b: 32 }
       : state.hasYAxis2
-        ? { l: 44, r: 54, t: topMargin, b: 40 }
-        : { l: 48, r: 14, t: topMargin, b: 40 };
+        ? { l: 48, r: 58, t: 46, b: 42 }
+        : { l: 48, r: 14, t: 46, b: 42 };
+    const usableW = Math.max(140, width - margin.l - margin.r);
+    const rows = estimateLegendRows(state.traceLabels, usableW, true);
+    margin.t = rows === 0 ? 16 : (rows === 1 ? 46 : 22 + rows * 23);
+    const targetPlotArea = getTargetPlotArea(state, true);
+    const height = Math.max(state.isHeatmap ? 220 : 255, targetPlotArea + margin.t + margin.b);
 
     return {
       isNarrow: true,
+      height,
       margin,
       xTickAngle: 0,
       xNTicks: 4,
@@ -3952,10 +4313,26 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
   };
 
+  const ensureMinPlotHeight = async (state, plot, width) => {
+    const fl = plot && plot._fullLayout;
+    if (!fl || !fl._size || !window.Plotly) return;
+    const isNarrow = width < NARROW_WIDTH;
+    const targetPlotArea = getTargetPlotArea(state, isNarrow);
+    const actualPlotH = Math.round(fl._size.h || 0);
+    if (actualPlotH >= targetPlotArea) return;
+    const deficit = targetPlotArea - actualPlotH;
+    const nextHeight = Math.round((fl.height || state.fixedHeight) + deficit + 2);
+    if (state.targetEl) state.targetEl.style.height = `${nextHeight}px`;
+    try {
+      await window.Plotly.relayout(plot, { height: nextHeight });
+    } catch {}
+  };
+
   const applyResponsiveToLayout = (plotLayout, state, width) => {
     const cfg = getResponsiveConfig(state, width);
     plotLayout.width = width;
-    plotLayout.height = state.fixedHeight;
+    plotLayout.height = cfg.height;
+    if (state.targetEl) state.targetEl.style.height = `${cfg.height}px`;
     plotLayout.autosize = false;
     plotLayout.dragmode = false;
     plotLayout.margin = cfg.margin;
@@ -3998,9 +4375,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const buildResponsiveRelayout = (state, width) => {
     const cfg = getResponsiveConfig(state, width);
+    if (state.targetEl) state.targetEl.style.height = `${cfg.height}px`;
     const payload = {
       width,
-      height: state.fixedHeight,
+      height: cfg.height,
       autosize: false,
       dragmode: false,
       margin: cfg.margin,
@@ -4027,6 +4405,134 @@ document.addEventListener('DOMContentLoaded', async () => {
       payload['legend.font.size'] = cfg.legendFontSize;
     }
     return payload;
+  };
+
+  const syncViewButtonsFromVisibility = (state) => {
+    if (!state.views.length || !state.viewButtons.length) return;
+    let matchedId = '';
+    for (const view of state.views) {
+      const targetSet = view.traces ? new Set(view.traces) : null;
+      const matches = state.rawTraces.every((tr, idx) => {
+        const expected = targetSet === null ? true : targetSet.has(tr.name);
+        return Boolean(state.traceVisible[idx]) === expected;
+      });
+      if (matches) {
+        matchedId = view.id;
+        break;
+      }
+    }
+    state.activeView = matchedId;
+    if (state.panelEl) state.panelEl.dataset.activeView = matchedId;
+    for (const btn of state.viewButtons) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.chartView === matchedId));
+    }
+  };
+
+  const applyTraceVisibilityAndRescale = async (state) => {
+    renderInspectorReadout(state);
+    const plot = plots.get(state.id);
+    if (!plot || !window.Plotly) return;
+    const indices = state.rawTraces.map((_, i) => i);
+    const visList = state.traceVisible.map((v) => (v ? true : 'legendonly'));
+    try {
+      await window.Plotly.restyle(plot, { visible: visList }, indices);
+      const relayoutPayload = { shapes: [...state.baseShapes, ...buildPinShapes(state, state.currentIndex)] };
+      appendAxisRescaleToPayload(state, relayoutPayload, state.currentXRange);
+      await window.Plotly.relayout(plot, relayoutPayload);
+      if (state.useOverlay) {
+        const { primary, secondary } = buildOverlayPoints(state, state.currentIndex);
+        await window.Plotly.restyle(
+          plot,
+          { x: [primary.hx], y: [primary.hy], 'marker.line.color': [primary.hc] },
+          [state.overlayIndex]
+        );
+        if (state.hasYAxis2 && state.overlayIndex2 >= 0) {
+          await window.Plotly.restyle(
+            plot,
+            { x: [secondary.hx], y: [secondary.hy], 'marker.line.color': [secondary.hc] },
+            [state.overlayIndex2]
+          );
+        }
+      }
+    } catch {
+      // 保持读数条可用
+    }
+  };
+
+  const applyViewPreset = async (state, viewId) => {
+    const view = state.views.find((v) => v.id === viewId);
+    if (!view) return;
+    state.activeView = view.id;
+    if (state.panelEl) state.panelEl.dataset.activeView = view.id;
+    for (const btn of state.viewButtons) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.chartView === view.id));
+    }
+    const targetSet = view.traces ? new Set(view.traces) : null;
+    for (let i = 0; i < state.rawTraces.length; i += 1) {
+      state.traceVisible[i] = targetSet === null ? true : targetSet.has(state.rawTraces[i].name);
+    }
+    await applyTraceVisibilityAndRescale(state);
+  };
+
+  const applyChartWindow = async (state, winKey) => {
+    const win = state.timeWindows.find((w) => w.key === winKey);
+    if (!win || !Array.isArray(win.range) || win.range.length !== 2) return;
+    state.activeWindow = win.key;
+    if (state.panelEl) state.panelEl.dataset.activeWindow = win.key;
+    for (const btn of state.windowButtons) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.chartWindow === win.key));
+    }
+    const nextRange = [...win.range];
+    state.currentXRange = nextRange;
+    if (state.isRebased) {
+      rebaseChartTraces(state, nextRange);
+    }
+    const startDay = String(nextRange[0]).slice(0, 10);
+    const endDay = String(nextRange[1]).slice(0, 10);
+    const curDay = state.xList[state.currentIndex] && state.xList[state.currentIndex].dayKey;
+    if (win.key !== 'ALL' && curDay && (curDay < startDay || curDay > endDay)) {
+      state.currentIndex = findIndexOnOrBeforeDay(state, endDay);
+    }
+    renderInspectorReadout(state);
+    const plot = plots.get(state.id);
+    if (!plot || !window.Plotly) return;
+    try {
+      if (state.isRebased) {
+        const idxs = state.workingTraces.map((_, i) => i);
+        await window.Plotly.restyle(
+          plot,
+          {
+            y: state.workingTraces.map((tr) => tr.y),
+            customdata: state.workingTraces.map((tr) => tr.customdata),
+          },
+          idxs
+        );
+      }
+      const relayoutPayload = {
+        'xaxis.range': nextRange,
+        'xaxis.autorange': false,
+        shapes: [...state.baseShapes, ...buildPinShapes(state, state.currentIndex)],
+      };
+      appendAxisRescaleToPayload(state, relayoutPayload, nextRange);
+      await window.Plotly.relayout(plot, relayoutPayload);
+      if (state.useOverlay) {
+        const { primary, secondary } = buildOverlayPoints(state, state.currentIndex);
+        await window.Plotly.restyle(
+          plot,
+          { x: [primary.hx], y: [primary.hy], 'marker.line.color': [primary.hc] },
+          [state.overlayIndex]
+        );
+        if (state.hasYAxis2 && state.overlayIndex2 >= 0) {
+          await window.Plotly.restyle(
+            plot,
+            { x: [secondary.hx], y: [secondary.hy], 'marker.line.color': [secondary.hc] },
+            [state.overlayIndex2]
+          );
+        }
+      }
+    } catch {
+      // 保持读数条可用
+    }
   };
 
   // 先基于内嵌 JSON 初始化全部读数条与按钮事件（离线/无 Plotly CDN 下同样完整可用）
@@ -4067,6 +4573,16 @@ document.addEventListener('DOMContentLoaded', async () => {
           ev.preventDefault();
           pinChart(id, state.xList.length - 1, { syncGroup: true, ensureVisible: true, isLatestAction: true });
         }
+      });
+    }
+    for (const btn of state.viewButtons) {
+      btn.addEventListener('click', () => {
+        void applyViewPreset(state, btn.dataset.chartView);
+      });
+    }
+    for (const btn of state.windowButtons) {
+      btn.addEventListener('click', () => {
+        void applyChartWindow(state, btn.dataset.chartWindow);
       });
     }
   }
@@ -4115,7 +4631,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     try {
-      const plotData = clone(spec.data);
+      const plotData = clone(state.workingTraces).map((tr, idx) => ({
+        ...tr,
+        visible: state.traceVisible[idx] ? true : 'legendonly',
+      }));
       if (state.useOverlay) {
         const { primary, secondary } = buildOverlayPoints(state, state.currentIndex);
         plotData.push({
@@ -4155,11 +4674,26 @@ document.addEventListener('DOMContentLoaded', async () => {
       plotLayout.shapes = [...state.baseShapes, ...buildPinShapes(state, state.currentIndex)];
 
       const initWidth = Math.max(240, Math.floor(target.clientWidth));
-      const fixedHeight = Number(target.dataset.chartHeight) || Number(plotLayout.height) || 270;
+      const fixedHeight = Number(target.dataset.chartHeight) || Number(plotLayout.height) || 310;
       state.fixedHeight = fixedHeight;
       state.lastWidth = initWidth;
-      target.style.height = `${fixedHeight}px`;
       applyResponsiveToLayout(plotLayout, state, initWidth);
+
+      const initYRange = computeAxisRange(state, 'y', state.currentXRange);
+      const initY2Range = state.hasYAxis2 ? computeAxisRange(state, 'y2', state.currentXRange) : null;
+      if (initYRange && plotLayout.yaxis) {
+        plotLayout.yaxis.range = initYRange;
+        plotLayout.yaxis.autorange = false;
+        plotLayout.yaxis.rangemode = 'normal';
+      }
+      if (initY2Range && plotLayout.yaxis2) {
+        plotLayout.yaxis2.range = initY2Range;
+        plotLayout.yaxis2.autorange = false;
+        plotLayout.yaxis2.rangemode = 'normal';
+      }
+      if (state.baseAnnotations.length > 0 && (initYRange || initY2Range)) {
+        plotLayout.annotations = buildVisibleAnnotations(state, initYRange, initY2Range);
+      }
 
       await window.Plotly.newPlot(target, plotData, plotLayout, {
         responsive: false,
@@ -4168,6 +4702,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         displaylogo: false,
         doubleClick: false,
       });
+      await ensureMinPlotHeight(state, target, initWidth);
       plots.set(id, target);
 
       target.addEventListener('pointerdown', (ev) => {
@@ -4190,9 +4725,19 @@ document.addEventListener('DOMContentLoaded', async () => {
             pinChart(id, idx, { syncGroup: true, ensureVisible: false });
           }
         });
+        target.on('plotly_legendclick', (ev) => {
+          const idx = ev && Number(ev.curveNumber);
+          if (!Number.isInteger(idx) || idx < 0 || idx >= state.rawTraces.length) return false;
+          state.traceVisible[idx] = !state.traceVisible[idx];
+          syncViewButtonsFromVisibility(state);
+          void applyTraceVisibilityAndRescale(state);
+          return false;
+        });
+        target.on('plotly_legenddoubleclick', () => false);
       }
 
       target.addEventListener('click', (ev) => {
+        if (ev.target && ev.target.closest && ev.target.closest('.legend')) return;
         const moved = gesture.moved || (
           gesture.hasDown && (
             Math.hypot(ev.clientX - gesture.downX, ev.clientY - gesture.downY) > 8 ||
@@ -4212,38 +4757,75 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   await Promise.all(renderJobs);
 
-  // 三腿联动控制（按钮切换 + 步进自动平移同步 + 窗口越界自动重定位）
+  // 三腿联动控制（按钮切换 + 全量范围 + 同步自适应 Y 轴 + 步进自动平移同步）
+  const computeFundingAllRange = () => {
+    let minDay = null;
+    let maxDay = null;
+    for (const id of fundingIds) {
+      const st = chartStates.get(id);
+      if (!st || !st.xList.length) continue;
+      const first = st.xList[0].dayKey;
+      const last = st.xList[st.xList.length - 1].dayKey;
+      if (first && (minDay === null || first < minDay)) minDay = first;
+      if (last && (maxDay === null || last > maxDay)) maxDay = last;
+    }
+    return minDay && maxDay ? [minDay, maxDay] : null;
+  };
+
   const applyFundingRange = async (range, label, sourceId) => {
-    if (syncing || !Array.isArray(range) || range.length !== 2) return;
+    const resolvedRange = label === 'ALL' ? computeFundingAllRange() : range;
+    if (syncing || !Array.isArray(resolvedRange) || resolvedRange.length !== 2) return;
     syncing = true;
     activeRange = label;
     for (const btn of rangeButtons) {
       btn.setAttribute('aria-pressed', String(btn.dataset.range === label));
     }
-    const startDay = String(range[0]).slice(0, 10);
-    const endDay = String(range[1]).slice(0, 10);
+    const startDay = String(resolvedRange[0]).slice(0, 10);
+    const endDay = String(resolvedRange[1]).slice(0, 10);
     try {
-      const targets = fundingIds.filter((id) => id !== sourceId && plots.has(id));
-      await Promise.allSettled(
-        targets.map((id) =>
-          window.Plotly.relayout(plots.get(id), {
-            'xaxis.range': range,
-            'xaxis.autorange': false,
-          })
-        )
-      );
-      const pinAdjustments = [];
+      const jobs = [];
       for (const id of fundingIds) {
         const st = chartStates.get(id);
         if (!st) continue;
+        st.currentXRange = [...resolvedRange];
         const curDay = st.xList[st.currentIndex] && st.xList[st.currentIndex].dayKey;
-        if (curDay && (curDay < startDay || curDay > endDay)) {
+        const pinChanged = label !== 'ALL' && curDay && (curDay < startDay || curDay > endDay);
+        if (pinChanged) {
           st.currentIndex = findIndexOnOrBeforeDay(st, endDay);
           renderInspectorReadout(st);
-          pinAdjustments.push(updatePlotPin(st, { ensureVisible: false }));
+        }
+        const plot = plots.get(id);
+        if (plot && window.Plotly) {
+          const payload = {
+            shapes: [...st.baseShapes, ...buildPinShapes(st, st.currentIndex)],
+          };
+          if (id !== sourceId) {
+            payload['xaxis.range'] = resolvedRange;
+            payload['xaxis.autorange'] = false;
+          }
+          appendAxisRescaleToPayload(st, payload, resolvedRange);
+          jobs.push(
+            window.Plotly.relayout(plot, payload).then(async () => {
+              if (pinChanged && st.useOverlay) {
+                const { primary, secondary } = buildOverlayPoints(st, st.currentIndex);
+                await window.Plotly.restyle(
+                  plot,
+                  { x: [primary.hx], y: [primary.hy], 'marker.line.color': [primary.hc] },
+                  [st.overlayIndex]
+                );
+                if (st.hasYAxis2 && st.overlayIndex2 >= 0) {
+                  await window.Plotly.restyle(
+                    plot,
+                    { x: [secondary.hx], y: [secondary.hy], 'marker.line.color': [secondary.hc] },
+                    [st.overlayIndex2]
+                  );
+                }
+              }
+            })
+          );
         }
       }
-      if (pinAdjustments.length) await Promise.allSettled(pinAdjustments);
+      if (jobs.length) await Promise.allSettled(jobs);
     } finally {
       syncing = false;
       if (fundingSection) fundingSection.dataset.fundingRange = activeRange;
@@ -4271,6 +4853,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   for (const btn of rangeButtons) {
     btn.addEventListener('click', () => {
       const key = btn.dataset.range;
+      if (key === 'ALL') {
+        void applyFundingRange(null, 'ALL');
+        return;
+      }
       const range = fundingRanges[key];
       if (range) void applyFundingRange(range, key);
     });
@@ -4768,21 +5354,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     const pendingWidths = new Map();
     let resizeTimer = null;
 
-    const flushWidthUpdates = () => {
+    const flushWidthUpdates = async () => {
       resizeTimer = null;
       const updates = Array.from(pendingWidths.entries());
       pendingWidths.clear();
-      for (const [id, nextWidth] of updates) {
-        const plot = plots.get(id);
-        const state = chartStates.get(id);
-        if (!plot || !state) continue;
-        if (Math.abs(nextWidth - state.lastWidth) < 2) continue;
-        state.lastWidth = nextWidth;
-        const payload = buildResponsiveRelayout(state, nextWidth);
-        try {
-          void window.Plotly.relayout(plot, payload);
-        } catch {}
-      }
+      await Promise.allSettled(
+        updates.map(async ([id, nextWidth]) => {
+          const plot = plots.get(id);
+          const state = chartStates.get(id);
+          if (!plot || !state) return;
+          if (Math.abs(nextWidth - state.lastWidth) < 2) return;
+          state.lastWidth = nextWidth;
+          const payload = buildResponsiveRelayout(state, nextWidth);
+          try {
+            await window.Plotly.relayout(plot, payload);
+            await ensureMinPlotHeight(state, plot, nextWidth);
+          } catch {}
+        })
+      );
     };
 
     const ro = new ResizeObserver((entries) => {

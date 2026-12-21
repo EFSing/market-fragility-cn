@@ -453,6 +453,8 @@ def _initial_chart_readout(spec: Mapping) -> tuple[str, int, list[tuple[str, str
     if not traces:
         return None
     layout = spec.get("layout") or {}
+    mfc_meta = spec.get("mfc_meta") if isinstance(spec.get("mfc_meta"), Mapping) else {}
+    is_rebased = bool(mfc_meta.get("rebase"))
     axis_type = str(((layout.get("xaxis") or {}).get("type")) or "date")
     fallback_unit = str((((layout.get("yaxis") or {}).get("title") or {}).get("text")) or "")
     fallback_unit2 = str((((layout.get("yaxis2") or {}).get("title") or {}).get("text")) or "")
@@ -471,6 +473,9 @@ def _initial_chart_readout(spec: Mapping) -> tuple[str, int, list[tuple[str, str
         unit = str(meta["unit"]) if "unit" in meta else (fallback_unit2 if tr_yaxis == "y2" else fallback_unit)
         name = str(tr.get("name") or "净持仓分位")
         return str(last_x), len(valid), [(_heat_dot_color(last_z), name, _fmt_inspector_num(last_z, unit), None)]
+
+    active_traces = [tr for tr in traces if tr.get("visible") not in ("legendonly", False)]
+    read_traces = active_traces if active_traces else traces
 
     seen: dict[Any, Any] = {}
     for tr in traces:
@@ -491,7 +496,7 @@ def _initial_chart_readout(spec: Mapping) -> tuple[str, int, list[tuple[str, str
     last_raw = seen[last_key]
 
     items: list[tuple[str, str, str, str | None]] = []
-    for tr in traces:
+    for tr in read_traces:
         xs = tr.get("x") or ()
         ys = tr.get("y") or ()
         custom = tr.get("customdata") if isinstance(tr.get("customdata"), (list, tuple)) else ()
@@ -514,8 +519,13 @@ def _initial_chart_readout(spec: Mapping) -> tuple[str, int, list[tuple[str, str
                 color = line_color
             else:
                 color = "#0f766e"
-            note = str(custom[idx]) if idx < len(custom) and custom[idx] else None
-            items.append((color, str(tr.get("name") or ""), _fmt_inspector_num(float(yv), unit), note))
+            if is_rebased:
+                val_text = f"{float(yv):,.2f} 点（{float(yv) - 100.0:+.1f}%）"
+                note = None
+            else:
+                val_text = _fmt_inspector_num(float(yv), unit)
+                note = str(custom[idx]) if idx < len(custom) and custom[idx] else None
+            items.append((color, str(tr.get("name") or ""), val_text, note))
             break
     return _fmt_inspector_x(last_raw, axis_type), len(ordered_keys), items
 
@@ -609,8 +619,43 @@ def _render_chart_panel(chart_id: str, charts: Mapping) -> str:
             "</figure>"
         )
     layout = spec.get("layout") if isinstance(spec.get("layout"), Mapping) else {}
+    mfc_meta = spec.get("mfc_meta") if isinstance(spec.get("mfc_meta"), Mapping) else {}
     raw_height = layout.get("height")
-    chart_height = int(round(float(raw_height))) if _is_num(raw_height) and float(raw_height) > 0 else 270
+    chart_height = int(round(float(raw_height))) if _is_num(raw_height) and float(raw_height) > 0 else 310
+    views = mfc_meta.get("views") if isinstance(mfc_meta.get("views"), (list, tuple)) else ()
+    default_view = str(mfc_meta.get("default_view") or "")
+    time_windows = mfc_meta.get("time_windows") if isinstance(mfc_meta.get("time_windows"), (list, tuple)) else ()
+    default_window = str(mfc_meta.get("default_window") or "")
+    controls_parts: list[str] = []
+    if views:
+        view_btns = "".join(
+            f'<button type="button" data-chart-view="{_e(v.get("id", ""))}" '
+            f'aria-pressed="{"true" if str(v.get("id", "")) == default_view else "false"}">'
+            f'{_e(v.get("label", ""))}</button>'
+            for v in views if isinstance(v, Mapping)
+        )
+        controls_parts.append(
+            f'<div class="chart-segmented chart-views" role="group" aria-label="图表视图切换">{view_btns}</div>'
+        )
+    if time_windows:
+        win_btns = "".join(
+            f'<button type="button" data-chart-window="{_e(w.get("key", ""))}" '
+            f'aria-pressed="{"true" if str(w.get("key", "")) == default_window else "false"}">'
+            f'{_e(w.get("label", w.get("key", "")))}</button>'
+            for w in time_windows if isinstance(w, Mapping)
+        )
+        controls_parts.append(
+            f'<div class="chart-segmented chart-windows" role="group" aria-label="图表时间范围">{win_btns}</div>'
+        )
+    controls_html = (
+        f'<div class="chart-controls" data-chart-controls="{_e(chart_id)}">{"".join(controls_parts)}</div>'
+        if controls_parts else ""
+    )
+    panel_attrs = ""
+    if views and default_view:
+        panel_attrs += f' data-active-view="{_e(default_view)}"'
+    if time_windows and default_window:
+        panel_attrs += f' data-active-window="{_e(default_window)}"'
     x_label, total_pts, items = initial
     item_parts = []
     for color, name, val_text, note in items:
@@ -624,8 +669,9 @@ def _render_chart_panel(chart_id: str, charts: Mapping) -> str:
         )
     prev_disabled = " disabled" if total_pts <= 1 else ""
     return (
-        f'<figure class="chart-panel" data-chart-panel="{_e(chart_id)}" tabindex="0">'
+        f'<figure class="chart-panel" data-chart-panel="{_e(chart_id)}"{panel_attrs} tabindex="0">'
         f'<figcaption class="chart-title"><span>{_e(title)}</span></figcaption>'
+        f'{controls_html}'
         f'<div class="chart-inspector" data-inspector-for="{_e(chart_id)}" '
         f'data-pinned-x="{_e(x_label)}" data-pinned-index="{total_pts - 1}" role="region" aria-label="图表精确读数与步进">'
         '<div class="inspector-readout" data-inspector-readout aria-live="polite">'
@@ -1095,10 +1141,10 @@ def _render_funding_pressure(module: Mapping, charts: Mapping) -> str:
     if other:
         parts.append('<div class="grid" style="margin-top:12px">' + "".join(_render_card(c) for c in other) + "</div>")
 
-    # 共享 3M / 6M / 1Y / 3Y 分段切换按钮 + 3 张垂直对齐联动 Plotly 图
+    # 共享 3M / 6M / 1Y / 3Y / 全量 分段切换按钮 + 3 张垂直对齐联动 Plotly 图
     range_buttons = "".join(
-        f'<button type="button" data-range="{key}" aria-pressed="{"true" if key == "6M" else "false"}">{key}</button>'
-        for key in ("3M", "6M", "1Y", "3Y")
+        f'<button type="button" data-range="{key}" aria-pressed="{"true" if key == "6M" else "false"}">{label}</button>'
+        for key, label in (("3M", "3M"), ("6M", "6M"), ("1Y", "1Y"), ("3Y", "3Y"), ("ALL", "全量"))
     )
     parts.append(
         '<div class="toolbar">'
