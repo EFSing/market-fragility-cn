@@ -60,14 +60,14 @@ DATA_RECOVERY_DELTA = 5
 UPGRADE_TRACKS = ("fsi", "fragility_chain", "corporate_private_credit", "ai_capex_sensitivity")
 UPGRADE_STATES = frozenset({"elevated", "stress", "confirmed"})
 # 指标阈值与源码单位严格对齐：
-# - fsi / lpi: 0–100 分；vix: 指数点；
+# - fsi / lpi: 0–100 分（百分位综合得分，|Δ| >= 5.0 分）；vix: 指数点；
 # - hy_oas_bp (BAMLH0A0HYM2): 基点 bp（fred_catalog SPREAD ×100）；
 # - sofr_iorb_bp (funding_detail.SOFR.value): 基点 bp（conditions.spread factor=100）；
 # - t10y2y_bp (yield_curve_2y10y.spread_bp): 基点 bp（fred_catalog SPREAD ×100）；
 # - dix_pct (dark_pool_and_equity.DIX.value): 百分数 %（如 43.8 表示 43.8%）。
 METRIC_THRESHOLDS = {
-    "fsi": 0.25,
-    "lpi": 0.15,
+    "fsi": 5.0,
+    "lpi": 5.0,
     "vix": 1.5,
     "hy_oas_bp": 10.0,
     "sofr_iorb_bp": 5.0,
