@@ -497,6 +497,290 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       await page.click('#fragility-chain .stage-card[data-stage-index="1"] details.stage-detail > summary');
     }
 
+    async function verifyAdaptiveReadability(page, label, { isMobile }) {
+      // 1. 首屏自适应 Y 轴饱满度、双轴完整性、非负/零基线/固定评分区间与净绘图区高度审计
+      const audit = await page.evaluate((mobile) => {
+        const measure = (id) => {
+          const el = document.getElementById(id);
+          const fl = el && el._fullLayout;
+          if (!fl) return { id, missing: true };
+          const yRange = fl.yaxis && Array.isArray(fl.yaxis.range) ? fl.yaxis.range.map(Number) : null;
+          const y2Range = fl.yaxis2 && Array.isArray(fl.yaxis2.range) ? fl.yaxis2.range.map(Number) : null;
+          const xRange = fl.xaxis && Array.isArray(fl.xaxis.range) ? fl.xaxis.range.map((v) => String(v).slice(0, 10)) : null;
+          const calcFill = (axisKey, range) => {
+            if (!range || !(range[1] > range[0])) return 0;
+            const ys = [];
+            for (const tr of (el.data || [])) {
+              if (!tr || (tr.name || '').startsWith('__mfc_') || tr.visible === 'legendonly' || tr.visible === false) continue;
+              if ((tr.yaxis || 'y') !== axisKey) continue;
+              const xs = tr.x || [];
+              const vals = tr.y || [];
+              for (let i = 0; i < xs.length; i += 1) {
+                const v = vals[i];
+                if (!Number.isFinite(v)) continue;
+                const d = String(xs[i]).slice(0, 10);
+                if (xRange && (d < xRange[0] || d > xRange[1])) continue;
+                ys.push(v);
+              }
+            }
+            if (!ys.length) return 0;
+            return ((Math.max(...ys) - Math.min(...ys)) / (range[1] - range[0])) * 100;
+          };
+          const svg = el.querySelector('svg.main-svg');
+          const elRect = el.getBoundingClientRect();
+          const y2Title = el.querySelector('.y2title');
+          const y2TitleRight = y2Title ? y2Title.getBoundingClientRect().right : null;
+          const y2TicksRight = Array.from(el.querySelectorAll('.y2tick text'))
+            .map((t) => t.getBoundingClientRect().right);
+          const maxRight = Math.max(
+            y2TitleRight ?? -Infinity,
+            ...(y2TicksRight.length ? y2TicksRight : [-Infinity]),
+          );
+          return {
+            id,
+            totH: Math.round(fl.height || 0),
+            plotH: Math.round((fl._size && fl._size.h) || 0),
+            yRange,
+            y2Range,
+            yFillPct: Number(calcFill('y', yRange).toFixed(1)),
+            y2FillPct: y2Range ? Number(calcFill('y2', y2Range).toFixed(1)) : null,
+            hasSvg: Boolean(svg),
+            rightClipped: Number.isFinite(maxRight) ? maxRight > elRect.right + 1.5 : false,
+          };
+        };
+        const ids = [
+          'funding-price-chart', 'funding-reserves-chart', 'funding-tga-chart',
+          'net-liquidity-history', 'bank-holdings', 'financial-conditions',
+          'credit-oas', 'credit-spreads', 'credit-effective-yields',
+          'locus-volume', 'locus-spreads', 'tape-relatives',
+          'spy-concentration-history', 'backstop-history', 'dark-pool-dix-chart',
+          'fsi-history', 'lpi-history',
+        ];
+        const forbidden = ['十亿美元', '百万美元', '十亿/周', '（十亿）'];
+        const badUnits = forbidden.filter((tok) => document.body.innerText.includes(tok));
+        return { mobile, badUnits, items: ids.map(measure) };
+      }, isMobile);
+
+      assert.deepEqual(audit.badUnits, [], `${label} 页面正文回退出现禁用美元单位: ${audit.badUnits.join(',')}`);
+      const byId = Object.fromEntries(audit.items.map((x) => [x.id, x]));
+      for (const item of audit.items) {
+        assert.ok(!item.missing && item.hasSvg, `${label} 缺少图表: ${item.id}`);
+        if (isMobile) {
+          assert.ok(item.plotH >= 190, `${label} ${item.id} 手机净绘图区过矮 (${item.plotH}px < 190px)`);
+        } else if (item.id.startsWith('funding-')) {
+          assert.ok(item.totH >= 280 && item.plotH >= 195, `${label} ${item.id} 桌面高度不达标: ${JSON.stringify(item)}`);
+        } else {
+          assert.ok(item.totH >= 310 && item.plotH >= 215, `${label} ${item.id} 桌面高度不达标: ${JSON.stringify(item)}`);
+        }
+        assert.equal(item.rightClipped, false, `${label} ${item.id} 右轴刻度或标题发生裁切`);
+      }
+
+      // 饱满度门禁：所有核心趋势图波动占比大幅高于旧版 2%~10%
+      for (const id of [
+        'funding-reserves-chart', 'funding-tga-chart', 'net-liquidity-history',
+        'bank-holdings', 'financial-conditions', 'credit-oas', 'credit-spreads',
+        'credit-effective-yields', 'locus-volume', 'tape-relatives',
+        'spy-concentration-history', 'backstop-history',
+      ]) {
+        assert.ok(byId[id].yFillPct >= 40, `${label} ${id} Y 轴波动占比偏低: ${JSON.stringify(byId[id])}`);
+      }
+      assert.ok(byId['credit-spreads'].y2FillPct >= 40, `${label} credit-spreads 右轴波动占比偏低: ${JSON.stringify(byId['credit-spreads'])}`);
+      assert.ok(byId['spy-concentration-history'].y2FillPct >= 40, `${label} spy-concentration-history 右轴波动占比偏低: ${JSON.stringify(byId['spy-concentration-history'])}`);
+      assert.equal(byId['backstop-history'].yRange[0], 0, `${label} backstop-history 必须保留 0 基线`);
+      assert.ok(byId['fsi-history'].yRange[1] >= 100 && byId['lpi-history'].yRange[1] >= 100, `${label} FSI/LPI 评分图未保持 0~100 色带锚点`);
+
+      // 2. 资金三腿时间窗切换同步重算 X 轴与 Y 轴（含 ALL）
+      const reservesRange6M = await page.evaluate(() => [...document.getElementById('funding-reserves-chart')._fullLayout.xaxis.range]);
+      await page.click('#funding-pressure [data-range="ALL"]');
+      await page.waitForFunction(() => document.getElementById('funding-pressure')?.dataset.fundingRange === 'ALL');
+      const reservesAll = await page.evaluate(() => {
+        const fl = document.getElementById('funding-reserves-chart')._fullLayout;
+        return { x: fl.xaxis.range.map((v) => String(v).slice(0, 10)), y: fl.yaxis.range.map(Number) };
+      });
+      await page.click('#funding-pressure [data-range="3M"]');
+      await page.waitForFunction(() => document.getElementById('funding-pressure')?.dataset.fundingRange === '3M');
+      const reserves3M = await page.evaluate(() => {
+        const fl = document.getElementById('funding-reserves-chart')._fullLayout;
+        return { x: fl.xaxis.range.map((v) => String(v).slice(0, 10)), y: fl.yaxis.range.map(Number) };
+      });
+      assert.ok(reservesAll.x[0] < reserves3M.x[0], `${label} 资金三腿 ALL X 轴未展开至更早历史`);
+      assert.ok(
+        (reservesAll.y[1] - reservesAll.y[0]) > (reserves3M.y[1] - reserves3M.y[0]),
+        `${label} 资金三腿切窗未同步重算 Y 轴: ALL=${JSON.stringify(reservesAll.y)} vs 3M=${JSON.stringify(reserves3M.y)}`,
+      );
+      await page.click('#funding-pressure [data-range="6M"]');
+      await page.waitForFunction(() => document.getElementById('funding-pressure')?.dataset.fundingRange === '6M');
+      assert.ok(reservesRange6M.length === 2);
+
+      // 3. 单图时间窗联动重算（net-liquidity-history）
+      await page.click('[data-chart-controls="net-liquidity-history"] [data-chart-window="ALL"]');
+      await page.waitForFunction(() => document.querySelector('[data-chart-panel="net-liquidity-history"]')?.dataset.activeWindow === 'ALL');
+      const netLiqAll = await page.evaluate(() => {
+        const fl = document.getElementById('net-liquidity-history')._fullLayout;
+        return { x: fl.xaxis.range.map((v) => String(v).slice(0, 10)), y: fl.yaxis.range.map(Number) };
+      });
+      await page.click('[data-chart-controls="net-liquidity-history"] [data-chart-window="3M"]');
+      await page.waitForFunction(
+        (prevStart) => {
+          const fl = document.getElementById('net-liquidity-history')._fullLayout;
+          return String(fl.xaxis.range[0]).slice(0, 10) > prevStart;
+        },
+        netLiqAll.x[0],
+      );
+      const netLiq3M = await page.evaluate(() => {
+        const fl = document.getElementById('net-liquidity-history')._fullLayout;
+        return { x: fl.xaxis.range.map((v) => String(v).slice(0, 10)), y: fl.yaxis.range.map(Number) };
+      });
+      assert.ok(netLiqAll.x[0] < netLiq3M.x[0], `${label} net-liquidity-history 切窗未更新 X 轴`);
+      assert.ok(
+        (netLiqAll.y[1] - netLiqAll.y[0]) > (netLiq3M.y[1] - netLiq3M.y[0]),
+        `${label} net-liquidity-history 切窗未重算 Y 轴`,
+      );
+      await page.click('[data-chart-controls="net-liquidity-history"] [data-chart-window="3Y"]');
+      await page.waitForFunction(() => document.querySelector('[data-chart-panel="net-liquidity-history"]')?.dataset.activeWindow === '3Y');
+
+      // 4. 动态重基准图（tape-relatives）切窗重新归 100 + 读数条同步 + 步进
+      const tapePrevStart = await page.evaluate(() => String(document.getElementById('tape-relatives')._fullLayout.xaxis.range[0]).slice(0, 10));
+      await page.click('[data-chart-controls="tape-relatives"] [data-chart-window="3M"]');
+      await page.waitForFunction(
+        (prevStart) => {
+          const fl = document.getElementById('tape-relatives')._fullLayout;
+          return String(fl.xaxis.range[0]).slice(0, 10) > prevStart;
+        },
+        tapePrevStart,
+      );
+      const tape3M = await page.evaluate(() => {
+        const el = document.getElementById('tape-relatives');
+        const startDay = String(el._fullLayout.xaxis.range[0]).slice(0, 10);
+        const firsts = (el.data || [])
+          .filter((tr) => tr && !(tr.name || '').startsWith('__mfc_'))
+          .map((tr) => {
+            const idx = (tr.x || []).findIndex((x) => String(x).slice(0, 10) >= startDay && Number.isFinite(tr.y[tr.x.indexOf(x)]));
+            const fallbackIdx = idx >= 0 ? idx : 0;
+            return { name: tr.name, y: tr.y[fallbackIdx] };
+          });
+        const readout = document.querySelector('[data-inspector-for="tape-relatives"] .inspector-readout')?.textContent?.trim() || '';
+        return { firsts, readout };
+      });
+      for (const f of tape3M.firsts) {
+        assert.ok(Math.abs(f.y - 100) < 0.05, `${label} tape-relatives 切 3M 后未归 100: ${JSON.stringify(tape3M.firsts)}`);
+      }
+      assert.ok(tape3M.readout.includes('点（') && tape3M.readout.includes('%'), `${label} tape-relatives 重基准读数格式异常: ${tape3M.readout}`);
+      await page.click('[data-inspector-for="tape-relatives"] [data-step="-1"]');
+      await page.click('[data-inspector-for="tape-relatives"] [data-step="latest"]');
+      await page.click('[data-chart-controls="tape-relatives"] [data-chart-window="1Y"]');
+
+      // 5. 视图胶囊切换：credit-effective-yields（含/不含 CCC 显著缩放）、credit-oas、locus-volume（可见性与读数同步 + Y 轴重算）
+      const cyFocusMax = await page.evaluate(() => Number(document.getElementById('credit-effective-yields')._fullLayout.yaxis.range[1]));
+      await page.click('[data-chart-controls="credit-effective-yields"] [data-chart-view="all"]');
+      await page.waitForFunction(
+        (prev) => Number(document.getElementById('credit-effective-yields')._fullLayout.yaxis.range[1]) > prev * 1.4,
+        cyFocusMax,
+      );
+      const cyAllMax = await page.evaluate(() => Number(document.getElementById('credit-effective-yields')._fullLayout.yaxis.range[1]));
+      await page.click('[data-chart-controls="credit-effective-yields"] [data-chart-view="focus"]');
+      await page.waitForFunction(
+        (prev) => Number(document.getElementById('credit-effective-yields')._fullLayout.yaxis.range[1]) < prev * 0.8,
+        cyAllMax,
+      );
+
+      await page.click('[data-chart-controls="credit-oas"] [data-chart-view="all"]');
+      await page.waitForFunction(() => {
+        const el = document.getElementById('credit-oas');
+        const ccc = (el.data || []).find((tr) => tr.name === 'CCC 级及以下');
+        return Boolean(ccc && ccc.visible === true);
+      });
+      const oasAllState = await page.evaluate(() => ({
+        pressed: document.querySelector('[data-chart-controls="credit-oas"] [data-chart-view="all"]').getAttribute('aria-pressed'),
+        readout: document.querySelector('[data-inspector-for="credit-oas"] .inspector-readout').textContent || '',
+      }));
+      assert.equal(oasAllState.pressed, 'true');
+      assert.ok(oasAllState.readout.includes('CCC 级及以下'), `${label} credit-oas 切含 CCC 后读数条未同步`);
+      await page.click('[data-chart-controls="credit-oas"] [data-chart-view="focus"]');
+      await page.waitForFunction(() => {
+        const el = document.getElementById('credit-oas');
+        const ccc = (el.data || []).find((tr) => tr.name === 'CCC 级及以下');
+        return Boolean(ccc && ccc.visible === 'legendonly');
+      });
+      const oasFocusReadout = await page.evaluate(() =>
+        document.querySelector('[data-inspector-for="credit-oas"] .inspector-readout').textContent || ''
+      );
+      assert.ok(!oasFocusReadout.includes('CCC 级及以下'), `${label} credit-oas 切回聚焦后读数条未隐藏 CCC`);
+
+      const volSecuredMax = await page.evaluate(() => Number(document.getElementById('locus-volume')._fullLayout.yaxis.range[1]));
+      await page.click('[data-chart-controls="locus-volume"] [data-chart-view="unsecured"]');
+      await page.waitForFunction(
+        (prev) => {
+          const el = document.getElementById('locus-volume');
+          const effr = (el.data || []).find((tr) => tr.name === '有效联邦基金成交量');
+          return Boolean(effr && effr.visible === true && Number(el._fullLayout.yaxis.range[1]) < prev);
+        },
+        volSecuredMax,
+      );
+      const volUnsecuredState = await page.evaluate(() => ({
+        readout: document.querySelector('[data-inspector-for="locus-volume"] .inspector-readout').textContent || '',
+        visibleNames: (document.getElementById('locus-volume').data || [])
+          .filter((tr) => tr && !(tr.name || '').startsWith('__mfc_') && tr.visible === true)
+          .map((tr) => tr.name),
+      }));
+      assert.deepEqual(volUnsecuredState.visibleNames, ['隔夜银行融资成交量', '有效联邦基金成交量']);
+      assert.ok(volUnsecuredState.readout.includes('有效联邦基金成交量') && !volUnsecuredState.readout.includes('有担保隔夜融资成交量'));
+      await page.click('[data-chart-controls="locus-volume"] [data-chart-view="secured"]');
+      await page.waitForFunction(() => {
+        const el = document.getElementById('locus-volume');
+        const sofr = (el.data || []).find((tr) => tr.name === '有担保隔夜融资成交量');
+        return Boolean(sofr && sofr.visible === true);
+      });
+
+      // 6. 点击图例隐藏/恢复曲线自动重算 Y 轴与同步读数条（credit-effective-yields）
+      const cyBefore = await page.evaluate(() => ({
+        yMax: Number(document.getElementById('credit-effective-yields')._fullLayout.yaxis.range[1]),
+        readout: document.querySelector('[data-inspector-for="credit-effective-yields"] .inspector-readout')?.textContent || '',
+      }));
+      await page.locator('#credit-effective-yields .legend .traces').filter({ hasText: '高收益（HY）' }).click();
+      await page.waitForFunction(
+        (prev) => Number(document.getElementById('credit-effective-yields')._fullLayout.yaxis.range[1]) < prev - 0.5,
+        cyBefore.yMax,
+      );
+      const cyHidden = await page.evaluate(() => ({
+        yMax: Number(document.getElementById('credit-effective-yields')._fullLayout.yaxis.range[1]),
+        readout: document.querySelector('[data-inspector-for="credit-effective-yields"] .inspector-readout')?.textContent || '',
+      }));
+      assert.ok(!cyHidden.readout.includes('高收益（HY）'), `${label} 隐藏 HY 曲线后读数条未同步隐藏: ${cyHidden.readout}`);
+      await page.locator('#credit-effective-yields .legend .traces').filter({ hasText: '高收益（HY）' }).click();
+      await page.waitForFunction(
+        (prev) => Number(document.getElementById('credit-effective-yields')._fullLayout.yaxis.range[1]) > prev + 0.5,
+        cyHidden.yMax,
+      );
+
+      // 7. 双 Y 轴新图表点击锁点与 ◀/▶ 步进校验（spy-concentration-history、credit-spreads）
+      for (const cid of ['spy-concentration-history', 'credit-spreads']) {
+        await page.locator(`#${cid}`).scrollIntoViewIfNeeded();
+        const insp = page.locator(`[data-inspector-for="${cid}"]`);
+        const lastIdx = Number(await insp.getAttribute('data-pinned-index'));
+        const plotBox = await page.locator(`#${cid} .nsewdrag`).boundingBox();
+        await page.mouse.click(plotBox.x + plotBox.width * 0.45, plotBox.y + plotBox.height * 0.5);
+        await page.waitForFunction(({ id, end }) =>
+          Number(document.querySelector(`[data-inspector-for="${id}"]`).dataset.pinnedIndex) < end,
+          { id: cid, end: lastIdx },
+        );
+        const pinnedIdx = Number(await insp.getAttribute('data-pinned-index'));
+        await insp.locator('[data-step="-1"]').click();
+        assert.equal(Number(await insp.getAttribute('data-pinned-index')), Math.max(0, pinnedIdx - 1));
+        const readoutText = await insp.locator('.inspector-readout').innerText();
+        assert.ok(readoutText && !/\b(?:NaN|undefined|null)\b/.test(readoutText), `${label} ${cid} 读数异常: ${readoutText}`);
+        const hasY2Marker = await page.evaluate((id) => {
+          const plot = document.getElementById(id);
+          const mk = (plot.data || []).find((tr) => tr && tr.name === '__mfc_pin_marker_y2__');
+          return Boolean(mk && mk.yaxis === 'y2' && Array.isArray(mk.y) && mk.y.length > 0);
+        }, cid);
+        assert.equal(hasY2Marker, true, `${label} ${cid} 副轴高亮点缺失`);
+        await insp.locator('[data-step="latest"]').click();
+        assert.equal(Number(await insp.getAttribute('data-pinned-index')), lastIdx);
+      }
+      await assertNoHorizontalOverflow(page, `${label} 自适应图表交互后`);
+    }
+
     // 1. 桌面端 1440x900 完整验收
     const { context, page, pageErrors, consoleErrors } = await openDashboard(browser, server.url, {
       width: 1440,
@@ -525,6 +809,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     await assertNoHorizontalOverflow(page, '桌面端 1440x900');
     await verifyEffectiveYields(page, 1440);
     await verifyParallelTracks(page);
+    await verifyAdaptiveReadability(page, '桌面端 1440x900', { isMobile: false });
 
     // 全页 DOM 零重复 [id] 校验
     const dupIdsDesktop = await page.evaluate(() => {
@@ -970,6 +1255,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     await verifyNavigationAndToc(mobile.page, '移动端 390x844');
     await verifyEffectiveYields(mobile.page, 390);
     await verifyParallelTracks(mobile.page);
+    await verifyAdaptiveReadability(mobile.page, '移动端 390x844', { isMobile: true });
     assert.deepEqual(mobile.pageErrors, [], `移动端存在 pageerror: ${mobile.pageErrors.join('; ')}`);
     assert.deepEqual(mobile.consoleErrors, [], `移动端存在 console.error: ${mobile.consoleErrors.join('; ')}`);
     await assertNoHorizontalOverflow(mobile.page, '移动端 390x844');
@@ -1059,10 +1345,17 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       assert.equal(item.xFixedRange, true, `移动端 ${item.id} xaxis.fixedrange 未锁定`);
       assert.equal(item.yFixedRange, true, `移动端 ${item.id} yaxis.fixedrange 未锁定`);
     }
-    // 全站 37 张图同样零压扁、零图例滚动条
+    // 全站 44 张图同样零压扁、零图例滚动条（非热力图净绘图区 >= 190px）
     for (const item of mobileHeightAudit.all) {
-      assert.ok(item.containerHeight >= 220, `移动端全站巡检 ${item.id} 容器高度异常: ${JSON.stringify(item)}`);
-      assert.ok(item.plotAreaHeight >= 110, `移动端全站巡检 ${item.id} 绘图区高度异常: ${JSON.stringify(item)}`);
+      const isHeat = item.id === 'cftc-heat';
+      assert.ok(
+        item.containerHeight >= (isHeat ? 220 : 255),
+        `移动端全站巡检 ${item.id} 容器高度异常: ${JSON.stringify(item)}`
+      );
+      assert.ok(
+        item.plotAreaHeight >= (isHeat ? 145 : 190) && item.layoutSizeH >= (isHeat ? 145 : 190),
+        `移动端全站巡检 ${item.id} 绘图区高度异常: ${JSON.stringify(item)}`
+      );
       assert.equal(item.hasVisibleScrollbar, false, `移动端全站巡检 ${item.id} 存在图例滚动条: ${JSON.stringify(item)}`);
     }
 
@@ -1173,7 +1466,7 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
     assert.equal(mobileSyncDates[0], mobileSyncDates[1], `移动端三腿步进价格与准备金未同步: ${JSON.stringify(mobileSyncDates)}`);
     assert.equal(mobileSyncDates[2], mobileSyncDates[1], `移动端三腿步进 TGA 与准备金未同步: ${JSON.stringify(mobileSyncDates)}`);
 
-    // 验证横竖屏宽度切换（390 -> 844 -> 390）后 ResizeObserver 正确重算宽度且高度不变
+    // 验证横竖屏宽度切换（390 -> 844 -> 390）后 ResizeObserver 正确重算宽度且净绘图区达标
     await mobile.page.setViewportSize({ width: 844, height: 390 });
     await mobile.page.waitForTimeout(300);
     const landscapeMetrics = await mobile.page.evaluate(() => {
@@ -1182,13 +1475,20 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       return {
         fsiW: Math.round(fsi?._fullLayout?.width || 0),
         fsiH: Math.round(fsi?._fullLayout?.height || 0),
+        fsiPlotH: Math.round(fsi?._fullLayout?._size?.h || 0),
         priceW: Math.round(price?._fullLayout?.width || 0),
         priceH: Math.round(price?._fullLayout?.height || 0),
+        pricePlotH: Math.round(price?._fullLayout?._size?.h || 0),
       };
     });
     assert.ok(landscapeMetrics.priceW > 600, `横屏切宽后单列图宽度未自适应: ${JSON.stringify(landscapeMetrics)}`);
-    assert.equal(landscapeMetrics.priceH, 238, `横屏切宽后三腿图高度异常变化: ${JSON.stringify(landscapeMetrics)}`);
-    assert.equal(landscapeMetrics.fsiH, 270, `横屏切宽后 FSI 高度异常变化: ${JSON.stringify(landscapeMetrics)}`);
+    assert.ok(landscapeMetrics.priceH >= 280 && landscapeMetrics.pricePlotH >= 195, `横屏切宽后三腿图高度不达标: ${JSON.stringify(landscapeMetrics)}`);
+    assert.ok(
+      landscapeMetrics.fsiW >= 520
+        ? (landscapeMetrics.fsiH >= 310 && landscapeMetrics.fsiPlotH >= 215)
+        : (landscapeMetrics.fsiH >= 255 && landscapeMetrics.fsiPlotH >= 190),
+      `横屏切宽后 FSI 高度不达标: ${JSON.stringify(landscapeMetrics)}`
+    );
     await mobile.page.setViewportSize({ width: 390, height: 844 });
     await mobile.page.waitForTimeout(300);
     const portraitAgain = await mobile.page.evaluate(() => {
@@ -1197,14 +1497,16 @@ run_build(Path(${JSON.stringify(htmlPath)}), Path(${JSON.stringify(dataDir)}), f
       return {
         fsiW: Math.round(fsi?._fullLayout?.width || 0),
         fsiH: Math.round(fsi?._fullLayout?.height || 0),
+        fsiPlotH: Math.round(fsi?._fullLayout?._size?.h || 0),
         priceW: Math.round(price?._fullLayout?.width || 0),
         priceH: Math.round(price?._fullLayout?.height || 0),
+        pricePlotH: Math.round(price?._fullLayout?._size?.h || 0),
       };
     });
     assert.ok(portraitAgain.priceW >= 300 && portraitAgain.priceW <= 360, `切回竖屏后单列图宽度未收敛: ${JSON.stringify(portraitAgain)}`);
-    assert.equal(portraitAgain.priceH, 238, `切回竖屏后三腿图高度异常变化: ${JSON.stringify(portraitAgain)}`);
+    assert.ok(portraitAgain.priceH >= 255 && portraitAgain.pricePlotH >= 190, `切回竖屏后三腿图高度不达标: ${JSON.stringify(portraitAgain)}`);
     assert.ok(portraitAgain.fsiW >= 300 && portraitAgain.fsiW <= 360, `切回竖屏后 FSI 宽度未收敛: ${JSON.stringify(portraitAgain)}`);
-    assert.equal(portraitAgain.fsiH, 270, `切回竖屏后 FSI 高度异常变化: ${JSON.stringify(portraitAgain)}`);
+    assert.ok(portraitAgain.fsiH >= 255 && portraitAgain.fsiPlotH >= 190, `切回竖屏后 FSI 高度不达标: ${JSON.stringify(portraitAgain)}`);
     await assertNoHorizontalOverflow(mobile.page, '移动端横竖屏切换回 390x844');
 
     // 移动端 390x844 与 360x800 布局几何审计（展开所有 details 后巡检表格/胶囊/卡片标题/顶栏/热力图/summary-band）

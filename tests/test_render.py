@@ -149,10 +149,10 @@ def test_all_modules_cards_charts_and_permanent_two_line_explainers(fixture_buil
         assert st.select_one('.explainer p[data-line="current"]') is not None
         assert st.select_one("details.stage-detail") is not None
 
-    # 三腿因果链与 3M/6M/1Y/3Y 切换按钮
+    # 三腿因果链与 3M/6M/1Y/3Y/全量 切换按钮
     assert len(soup.select("#funding-pressure .tx-node")) == 3
     range_btns = soup.select("#funding-pressure [data-range]")
-    assert [btn["data-range"] for btn in range_btns] == ["3M", "6M", "1Y", "3Y"]
+    assert [btn["data-range"] for btn in range_btns] == ["3M", "6M", "1Y", "3Y", "ALL"]
     assert soup.select_one('#funding-pressure [data-range="6M"]')["aria-pressed"] == "true"
 
     # 条件尾部收益默认折叠
@@ -920,5 +920,159 @@ def test_yield_curve_three_layer_ui_normal_and_triggered_states(fixture_build, t
     assert any(s.get("type") == "line" and s.get("y0") == 0 and s.get("y1") == 0 for s in inv_shapes)
     red_bands = [s for s in inv_shapes if s.get("type") == "rect" and s.get("y1") == 0 and s.get("y0", 0) < 0]
     assert len(red_bands) == 1 and red_bands[0]["layer"] == "below"
+
+
+def test_chart_adaptive_meta_dual_axis_rebase_views_and_windows(fixture_build):
+    html = fixture_build.output.read_text(encoding="utf-8")
+    soup = BeautifulSoup(html, "html.parser")
+    charts = fixture_build.view_model["charts"]
+
+    # 1. 全站 44 张图均输出合法 mfc_meta.y_mode 与升级后的桌面高度
+    valid_modes = {"adaptive", "tozero_adaptive", "fixed_score", "keep"}
+    funding_ids = {"funding-price-chart", "funding-reserves-chart", "funding-tga-chart"}
+    assert len(charts) == 44
+    for cid, spec in charts.items():
+        meta = spec.get("mfc_meta")
+        assert isinstance(meta, dict) and meta.get("y_mode") in valid_modes, (cid, meta)
+        if cid in funding_ids:
+            assert spec["layout"]["height"] >= 280, cid
+            assert meta.get("shared_range_group") == "funding", cid
+            assert not meta.get("time_windows"), cid
+        elif cid == "cftc-heat":
+            assert spec["layout"]["height"] >= 240, cid
+        else:
+            assert spec["layout"]["height"] >= 310, cid
+
+    # 2. 分类策略核对
+    expected_modes = {
+        "funding-price-chart": "adaptive",
+        "funding-reserves-chart": "adaptive",
+        "funding-tga-chart": "adaptive",
+        "net-liquidity-history": "adaptive",
+        "bank-holdings": "adaptive",
+        "financial-conditions": "adaptive",
+        "credit-oas": "adaptive",
+        "credit-spreads": "adaptive",
+        "credit-effective-yields": "adaptive",
+        "locus-volume": "adaptive",
+        "locus-spreads": "adaptive",
+        "repo-tail-history": "adaptive",
+        "rate-spreads": "adaptive",
+        "spy-concentration-history": "adaptive",
+        "dark-pool-dix-chart": "adaptive",
+        "tape-relatives": "adaptive",
+        "ai-relatives": "adaptive",
+        "ai-capex-sensitivity-relative": "adaptive",
+        "corporate-private-credit-relative": "adaptive",
+        "backstop-history": "tozero_adaptive",
+        "repo-acceptance": "tozero_adaptive",
+        "liquidity-contributions": "tozero_adaptive",
+        "fsi-history": "fixed_score",
+        "lpi-history": "fixed_score",
+        "lpi-factors": "fixed_score",
+        "reserves-gdp-history": "fixed_score",
+        "ai-stress-breadth": "fixed_score",
+        "cftc-heat": "fixed_score",
+        "gex-spy": "keep",
+        "gex-qqq": "keep",
+        "vix-curve": "keep",
+        "sector-correlation": "keep",
+        "liquidity-calendar-chart": "keep",
+        "crypto-history": "keep",
+        "corporate-private-credit-counts": "keep",
+        "ai-capex-sensitivity-counts": "keep",
+    }
+    for cid, mode in expected_modes.items():
+        assert charts[cid]["mfc_meta"]["y_mode"] == mode, cid
+
+    for floor_id in ("funding-reserves-chart", "funding-tga-chart", "net-liquidity-history",
+                     "bank-holdings", "credit-oas", "credit-effective-yields",
+                     "locus-volume", "backstop-history", "repo-acceptance"):
+        assert charts[floor_id]["mfc_meta"].get("y_floor") == 0, floor_id
+
+    assert charts["funding-reserves-chart"]["mfc_meta"].get("near_refs")
+    assert charts["funding-tga-chart"]["mfc_meta"].get("near_refs")
+    assert charts["rate-spreads"]["mfc_meta"].get("near_refs")
+
+    # 3. 4 张相对强弱图窗口首日 = 100 动态重基准与读数格式
+    for cid in ("tape-relatives", "ai-relatives", "ai-capex-sensitivity-relative",
+                "corporate-private-credit-relative"):
+        spec = charts[cid]
+        assert spec["mfc_meta"].get("rebase", {}).get("base") == 100.0, cid
+        assert spec["layout"]["yaxis"]["title"]["text"] == "指数（窗口首日=100）", cid
+        assert any(s.get("type") == "line" and s.get("y0") == 100 and s.get("y1") == 100
+                   for s in spec["layout"]["shapes"]), cid
+        start_day = spec["layout"]["xaxis"]["range"][0][:10]
+        for tr in spec["data"]:
+            first_in_win = next(
+                (yv for xv, yv in zip(tr["x"], tr["y"]) if str(xv)[:10] >= start_day),
+                None,
+            )
+            assert first_in_win is not None and abs(first_in_win - 100.0) < 1e-6, (cid, tr["name"], first_in_win)
+        insp = soup.select_one(f'[data-inspector-for="{cid}"]')
+        assert insp is not None
+        assert "点（" in insp.get_text(" ", strip=True) and "%" in insp.get_text(" ", strip=True), cid
+        assert insp.select_one(".inspector-note") is None, cid
+
+    # 4. 双 Y 轴图表：spy-concentration-history、credit-spreads、dark-pool-dix-chart
+    for cid in ("spy-concentration-history", "credit-spreads", "dark-pool-dix-chart"):
+        spec = charts[cid]
+        y2 = spec["layout"].get("yaxis2")
+        assert isinstance(y2, dict), cid
+        assert y2["side"] == "right" and y2["overlaying"] == "y" and y2["fixedrange"] is True, cid
+        assert spec["layout"]["margin"]["r"] >= 66, cid
+
+    cs_traces = {tr["name"]: tr.get("yaxis", "y") for tr in charts["credit-spreads"]["data"]}
+    assert cs_traces == {
+        "金融商业票据减国库券": "y",
+        "国库券减隔夜融资": "y",
+        "高收益减投资级": "y2",
+        "CCC 级减 BB 级": "y2",
+    }
+    spy_traces = {tr["name"]: tr.get("yaxis", "y") for tr in charts["spy-concentration-history"]["data"]}
+    assert spy_traces == {"前 5 大权重": "y", "前 10 大权重": "y2"}
+
+    # 5. 5 张视图胶囊图元数据、默认 legendonly 状态与 DOM 渲染
+    view_expectations = {
+        "credit-oas": ("focus", 2, {"CCC 级及以下"}),
+        "credit-effective-yields": ("focus", 2, {"CCC 及以下"}),
+        "locus-volume": ("secured", 3, {"隔夜银行融资成交量", "有效联邦基金成交量"}),
+        "locus-spreads": ("all", 3, set()),
+        "backstop-history": ("all", 3, set()),
+    }
+    for cid, (default_view, btn_count, hidden_names) in view_expectations.items():
+        spec = charts[cid]
+        assert spec["mfc_meta"]["default_view"] == default_view, cid
+        assert len(spec["mfc_meta"]["views"]) == btn_count, cid
+        hidden_actual = {tr["name"] for tr in spec["data"] if tr.get("visible") == "legendonly"}
+        assert hidden_actual == hidden_names, (cid, hidden_actual)
+        assert not any(tr.get("visible") is False for tr in spec["data"]), cid
+        view_btns = soup.select(f'[data-chart-controls="{cid}"] [data-chart-view]')
+        assert len(view_btns) == btn_count, cid
+        pressed = [b["data-chart-view"] for b in view_btns if b.get("aria-pressed") == "true"]
+        assert pressed == [default_view], (cid, pressed)
+
+    # 6. 单图时间窗胶囊：历史长序列图有按钮，非历史结构图不渲染
+    for cid in ("net-liquidity-history", "bank-holdings", "financial-conditions",
+                "credit-oas", "locus-volume", "tape-relatives", "fsi-history", "dark-pool-dix-chart"):
+        win_btns = soup.select(f'[data-chart-controls="{cid}"] [data-chart-window]')
+        assert len(win_btns) >= 2, cid
+        assert any(b["data-chart-window"] == "ALL" for b in win_btns), cid
+    for cid in ("gex-spy", "gex-qqq", "vix-curve", "cftc-heat",
+                "sector-correlation", "liquidity-calendar-chart", "crypto-history",
+                "funding-price-chart", "funding-reserves-chart", "funding-tga-chart"):
+        assert not soup.select(f'[data-chart-controls="{cid}"] [data-chart-window]'), cid
+
+    # 7. 中文金融单位零回退（页面可见文本、图表 JSON 与前端 JS 不含直译词）
+    from json import dumps as json_dumps
+    from mfc.render.assets import JS as RENDER_JS
+    for tag in soup(("script", "style")):
+        tag.decompose()
+    visible_text = soup.get_text(" ", strip=True)
+    charts_json = json_dumps(charts, ensure_ascii=False)
+    for forbidden in ("十亿美元", "百万美元", "十亿/周", "（十亿）"):
+        assert forbidden not in visible_text, f"可见文本残留禁用单位: {forbidden}"
+        assert forbidden not in charts_json, f"图表 JSON 残留禁用单位: {forbidden}"
+        assert forbidden not in RENDER_JS, f"前端 JS 残留禁用单位: {forbidden}"
 
 
