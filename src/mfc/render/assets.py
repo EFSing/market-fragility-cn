@@ -3391,8 +3391,78 @@ document.addEventListener('DOMContentLoaded', async () => {
     return String(raw);
   };
 
+  const USD_UNIT_SCALES = {
+    '万亿美元': 1e12,
+    '亿美元': 1e8,
+    '万美元': 1e4,
+    '美元': 1,
+  };
+
+  const roundDec = (val, digits) => {
+    const factor = 10 ** digits;
+    return Math.floor(val * factor + 0.5 + 1e-12) / factor;
+  };
+
+  const formatTrimmed = (val, maxDigits) => val.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: maxDigits,
+  });
+
+  const formatUsdCn = (amountUsd, { signed = false, suffix = '' } = {}) => {
+    if (typeof amountUsd !== 'number' || !Number.isFinite(amountUsd)) return '—';
+    const absVal = Math.abs(amountUsd);
+    if (absVal === 0) return `0 美元${suffix}`;
+    const sign = amountUsd < 0 ? '-' : (signed && amountUsd > 0 ? '+' : '');
+
+    const formatYi = (valYi) => {
+      if (valYi >= 100) {
+        const rounded = roundDec(valYi, 1);
+        if (rounded >= 10000) {
+          const trillions = Math.max(1, roundDec(absVal / 1e12, 2));
+          return `${sign}${trillions.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} 万亿美元${suffix}`;
+        }
+        return `${sign}${formatTrimmed(rounded, 1)} 亿美元${suffix}`;
+      }
+      const rounded = roundDec(valYi, 2);
+      if (rounded >= 100) {
+        return `${sign}${formatTrimmed(roundDec(valYi, 1), 1)} 亿美元${suffix}`;
+      }
+      return `${sign}${formatTrimmed(rounded, 2)} 亿美元${suffix}`;
+    };
+
+    if (absVal >= 1e12) {
+      const trillions = roundDec(absVal / 1e12, 2);
+      return `${sign}${trillions.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} 万亿美元${suffix}`;
+    }
+    if (absVal >= 1e8) {
+      return formatYi(absVal / 1e8);
+    }
+    if (absVal >= 1e4) {
+      const wan = absVal / 1e4;
+      if (wan >= 100) {
+        const rounded = Math.floor(wan + 0.5 + 1e-12);
+        if (rounded >= 10000) {
+          return formatYi(Math.max(1, absVal / 1e8));
+        }
+        return `${sign}${rounded.toLocaleString('en-US')} 万美元${suffix}`;
+      }
+      const rounded = roundDec(wan, 1);
+      if (rounded >= 100) {
+        return `${sign}100 万美元${suffix}`;
+      }
+      return `${sign}${formatTrimmed(rounded, 1)} 万美元${suffix}`;
+    }
+    const yuan = Math.floor(absVal + 0.5 + 1e-12);
+    if (yuan === 0) return `0 美元${suffix}`;
+    if (yuan >= 10000) return `${sign}1 万美元${suffix}`;
+    return `${sign}${yuan.toLocaleString('en-US')} 美元${suffix}`;
+  };
+
   const formatNumber = (val, unit) => {
     if (!Number.isFinite(val)) return '—';
+    if (unit && Object.prototype.hasOwnProperty.call(USD_UNIT_SCALES, unit)) {
+      return formatUsdCn(val * USD_UNIT_SCALES[unit]);
+    }
     const abs = Math.abs(val);
     let text;
     if ((unit === '张' || unit === '项') && Math.abs(val - Math.round(val)) < 1e-6) {

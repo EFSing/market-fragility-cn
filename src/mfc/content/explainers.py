@@ -1,5 +1,6 @@
 from math import isfinite
 
+from mfc.content.formatting import USD_UNIT_MULTIPLIERS, format_bn_usd_cn, format_usd_cn
 from mfc.metrics.stats import CONTEXT, ELEVATED, NORMAL, STRESS, UNAVAILABLE, WATCH, Indicator
 from mfc.models import SourceStatus
 from mfc.sources.fred_catalog import CATALOG
@@ -120,13 +121,13 @@ def state_label(metric: Indicator) -> str:
 
 
 def format_value(value, unit=""):
-    if value is None or not isinstance(value, (int, float)) or not isfinite(value):
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
         return "—"
     if value == 0:
         value = 0
-    if unit in {"美元／1% 价格变动", "美元"} and abs(value) >= 1e6:
-        number = f"{value / 1e6:,.2f} 百万美元"
-    elif unit in {"%", "% / 8 小时结算期"}:
+    if unit in USD_UNIT_MULTIPLIERS:
+        return format_usd_cn(float(value) * USD_UNIT_MULTIPLIERS[unit])
+    if unit in {"%", "% / 8 小时结算期"}:
         number = f"{value:,.3f}".rstrip("0").rstrip(".") + "%"
     elif unit in {"腿", "张", "项"}:
         number = f"{value:,.0f} {unit}"
@@ -150,7 +151,7 @@ def _current(metric):
     if metric.id == "SM_GEX" and metric.value is not None:
         label = "缓存读数" if metric.source_status == SourceStatus.CACHED else "最新读数"
         effect = "负敞口容易放大波动" if metric.value < 0 else "正敞口有助缓冲波动" if metric.value > 0 else "敞口接近中性"
-        return f"{label} {metric.value:+.2f} 十亿美元，{effect}。"
+        return f"{label} {format_bn_usd_cn(metric.value, signed=True)}，{effect}。"
     if metric.source_status == SourceStatus.CACHED:
         return f"缓存读数为 {value}，以卡片所示观测日为准。"
     if metric.state == UNAVAILABLE or metric.value is None:
@@ -181,7 +182,7 @@ def _current(metric):
         }.get(label, label)
         return f"五次中位数为 {value}，{statement}。"
     if metric.id in {"reserves_pressure", "tga_pressure"}:
-        delta = format_value(metric.details.get("change_4w_bn"), "十亿美元")
+        delta = format_bn_usd_cn(metric.details.get("change_4w_bn"), signed=True)
         condition = {"激活": "余额和四周变化均达到门槛", "升高": "余额和四周变化同时承压且有一项达到升高线",
                      "接近": "仅余额或四周变化达到门槛", "正常": "两项门槛均未触发"}.get(metric.reason, metric.reason)
         return f"余额 {value}、四周变化 {delta}，{condition}。"

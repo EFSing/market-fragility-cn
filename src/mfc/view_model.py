@@ -13,6 +13,7 @@ from .content.explainers import (
     SIGNAL_STATES, STAGE_STATES, WHAT_TO_WATCH, explain_metric, explain_stage,
     explain_yield_curve_card, format_value, key_takeaway, state_label, takeaway_context,
 )
+from .content.formatting import format_bn_usd_cn
 from .freshness import FreshnessCadence, assess_market_lag
 from .metrics._inputs import indicator
 from .metrics.conditions import EFFECTIVE_YIELDS, FUNDING_RATES, FUNDING_VOLUMES, OAS_IDS, RATE_IDS
@@ -407,7 +408,7 @@ def build_view_model(
            ("gex-spy", "gex-qqq"), cached={id: reading.cached for id, reading in gex.items()})
     dix, sm_gex = metrics.dark_pool.dix, metrics.dark_pool.sm_gex
     dix_card = _card(dix, health, display=f"{dix.value:.1f}%" if dix.value is not None else None)
-    sm_gex_card = _card(sm_gex, health, display=f"{sm_gex.value:+.2f} 十亿美元" if sm_gex.value is not None else None)
+    sm_gex_card = _card(sm_gex, health, display=format_bn_usd_cn(sm_gex.value, signed=True) if sm_gex.value is not None else None)
     module("dark-pool-dix", "amplifiers", "暗池资金承接（DIX）", "Dark Pool Index & SPX Gamma (SqueezeMetrics)",
            (dix_card, sm_gex_card), ("dark-pool-dix-chart",))
     recovery = metrics.recovery

@@ -6,6 +6,9 @@ from typing import Any, Mapping
 
 from mfc.ai_summary import snapshot_notice
 from mfc.content.explainers import explain_yield_curve_card
+from mfc.content.formatting import (
+    USD_DISPLAY_UNITS, USD_UNIT_MULTIPLIERS, format_bn_usd_cn, format_usd_cn,
+)
 
 from .assets import CSS, JS, PLOTLY_CDN_URL
 
@@ -173,14 +176,7 @@ def _fmt_iso_minute(raw: str | None, suffix: str) -> str:
 
 
 def _fmt_amount_usd(value: Any) -> str:
-    if not _is_num(value):
-        return "—"
-    amount = float(value)
-    if abs(amount) >= 1e9:
-        return f"{amount / 1e9:,.1f} 十亿美元"
-    if abs(amount) >= 1e6:
-        return f"{amount / 1e6:,.1f} 百万美元"
-    return f"{amount:,.0f} 美元"
+    return format_usd_cn(value)
 
 
 def _badge(label: str, color: str) -> str:
@@ -266,34 +262,34 @@ def _card_facts(card: Mapping) -> list[str]:
                 facts.append(f"近 3 日：{seq} bp")
     elif cid in {"reserves_pressure", "tga_pressure"}:
         if _is_num(details.get("change_1w_bn")):
-            facts.append(f"Δ1w {_signed(details['change_1w_bn'], ' 十亿美元', 1)}")
+            facts.append(f"Δ1w {format_bn_usd_cn(details['change_1w_bn'], signed=True)}")
         if _is_num(details.get("change_4w_bn")):
-            facts.append(f"Δ4w {_signed(details['change_4w_bn'], ' 十亿美元', 1)}")
+            facts.append(f"Δ4w {format_bn_usd_cn(details['change_4w_bn'], signed=True)}")
         if _is_num(details.get("weekly_pace_bn")):
-            facts.append(f"周均速率 {_signed(details['weekly_pace_bn'], ' 十亿/周', 1)}")
+            facts.append(f"周均速率 {format_bn_usd_cn(details['weekly_pace_bn'], signed=True, suffix='/周')}")
     elif cid == "net_liquidity":
         if _is_num(details.get("change_1w_bn")):
-            facts.append(f"Δ1w {_signed(details['change_1w_bn'], ' 十亿美元', 1)}")
+            facts.append(f"Δ1w {format_bn_usd_cn(details['change_1w_bn'], signed=True)}")
         if _is_num(details.get("change_4w_bn")):
-            facts.append(f"Δ4w {_signed(details['change_4w_bn'], ' 十亿美元', 1)}")
+            facts.append(f"Δ4w {format_bn_usd_cn(details['change_4w_bn'], signed=True)}")
         contrib = details.get("contributions_bn")
         if isinstance(contrib, Mapping):
             parts = []
-            for key, name in (("assets", "资产"), ("tga", "TGA"), ("on_rrp", "逆回购")):
+            for key, name in (("assets", "资产"), ("tga", "TGA"), ("on_rrp", "RRP")):
                 if _is_num(contrib.get(key)):
-                    parts.append(f"{name} {_signed(contrib[key], '', 1)}")
+                    parts.append(f"{name} {_signed(float(contrib[key]) * 10.0, '', 1)}")
             if parts:
-                facts.append("周贡献（十亿）：" + " · ".join(parts))
+                facts.append("周贡献（亿美元）：" + " · ".join(parts))
     elif cid == "RMP":
         if _is_num(details.get("change_1w_bn")):
-            facts.append(f"本周变动 {_signed(details['change_1w_bn'], ' 十亿美元', 1)}")
+            facts.append(f"本周变动 {format_bn_usd_cn(details['change_1w_bn'], signed=True)}")
         if _is_num(details.get("weekly_pace_bn")):
-            facts.append(f"前期周均 {_signed(details['weekly_pace_bn'], ' 十亿/周', 2)}")
+            facts.append(f"前期周均 {format_bn_usd_cn(details['weekly_pace_bn'], signed=True, suffix='/周')}")
         if _is_num(details.get("pace_difference_bn")):
-            facts.append(f"节奏差 {_signed(details['pace_difference_bn'], ' 十亿/周', 2)}")
+            facts.append(f"节奏差 {format_bn_usd_cn(details['pace_difference_bn'], signed=True, suffix='/周')}")
     elif cid == "NYFED_REPO":
         if _is_num(details.get("seven_day_bn")):
-            facts.append(f"7 日累计 {float(details['seven_day_bn']):,.2f} 十亿美元")
+            facts.append(f"7 日累计 {format_bn_usd_cn(details['seven_day_bn'])}")
         if _is_num(details.get("nonzero_days")):
             facts.append(f"近 7 日非零 {int(details['nonzero_days'])} 天")
     elif cid in _FUNDING_RATES:
@@ -306,9 +302,9 @@ def _card_facts(card: Mapping) -> list[str]:
             facts.append(f"5 日平滑 {float(details['smoothed_bp']):.2f} bp")
     elif cid in _BACKSTOP_IDS:
         if _is_num(details.get("four_week_change_bn")):
-            facts.append(f"4 周变动 {_signed(details['four_week_change_bn'], ' 十亿美元', 2)}")
+            facts.append(f"4 周变动 {format_bn_usd_cn(details['four_week_change_bn'], signed=True)}")
         if _is_num(details.get("seven_day_bn")):
-            facts.append(f"7 日累计 {float(details['seven_day_bn']):,.2f} 十亿美元")
+            facts.append(f"7 日累计 {format_bn_usd_cn(details['seven_day_bn'])}")
     elif cid == "basis_trade":
         tenors = details.get("tenors")
         if isinstance(tenors, list) and tenors:
@@ -358,8 +354,7 @@ def _card_facts(card: Mapping) -> list[str]:
             facts.append(f"同期标普 {float(details['spx_close']):,.1f}")
     elif cid == "SM_GEX":
         if _is_num(details.get("ma_5_bn")):
-            ma5 = 0.0 if abs(float(details["ma_5_bn"])) < 1e-12 else float(details["ma_5_bn"])
-            facts.append(f"5 日均值 {ma5:+.2f} 十亿美元")
+            facts.append(f"5 日均值 {format_bn_usd_cn(details['ma_5_bn'], signed=True)}")
     elif cid == "ndx_cover":
         if "turning" in details:
             facts.append("仓位回补拐点已现" if details["turning"] else "仓位尚未拐头")
@@ -374,8 +369,13 @@ def _card_facts(card: Mapping) -> list[str]:
         if _is_num(details.get("evaluable")):
             facts.append(f"可评估工具 {int(details['evaluable'])} 项")
     elif _is_num(details.get("weekly_change")):
-        unit_txt = f" {card.get('unit')}" if card.get("unit") else ""
-        facts.append(f"一周变动 {_signed(details['weekly_change'], unit_txt, 2)}")
+        unit = str(card.get("unit") or "")
+        if unit in USD_UNIT_MULTIPLIERS:
+            delta_txt = format_usd_cn(float(details["weekly_change"]) * USD_UNIT_MULTIPLIERS[unit], signed=True)
+            facts.append(f"一周变动 {delta_txt}")
+        else:
+            unit_txt = f" {unit}" if unit else ""
+            facts.append(f"一周变动 {_signed(details['weekly_change'], unit_txt, 2)}")
 
     if _is_num(card.get("zscore")):
         facts.append(f"标准分 z = {_signed(card['zscore'], '', 2)}")
@@ -415,6 +415,8 @@ def _fmt_inspector_x(raw: Any, axis_type: str) -> str:
 def _fmt_inspector_num(value: float, unit: str) -> str:
     if not _is_num(value):
         return "—"
+    if unit in USD_DISPLAY_UNITS:
+        return format_usd_cn(float(value) * USD_DISPLAY_UNITS[unit])
     num = float(value)
     abs_val = abs(num)
     if unit in {"张", "项"} and abs(num - round(num)) < 1e-6:
