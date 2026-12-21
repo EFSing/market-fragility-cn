@@ -117,7 +117,8 @@ def test_fixture_build_exposes_all_modules_and_complete_json_contract(tmp_path, 
     assert build.health[DIX_SOURCE_ID].status == SourceStatus.LIVE and len(inputs.dix_history) >= 800
     assert [card["code_ref"] for card in dark["cards"]] == ["DIX", "SM_GEX"]
     assert re.fullmatch(r"\d+\.\d%", dark["cards"][0]["display_value"])
-    assert re.fullmatch(r"[+-]\d+\.\d\d 十亿美元", dark["cards"][1]["display_value"])
+    assert re.fullmatch(r"(?:0 美元|[+-][\d,]+(?:\.\d{1,2})? (?:万亿美元|亿美元|万美元|美元))",
+                        dark["cards"][1]["display_value"])
     chart = model["charts"]["dark-pool-dix-chart"]
     assert [len(trace["x"]) for trace in chart["data"]] == [504, 504, 504]
     assert {line["y0"] for line in chart["layout"]["shapes"]} == {40, 45}

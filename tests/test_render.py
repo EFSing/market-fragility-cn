@@ -652,7 +652,9 @@ def test_dark_pool_module_facts_tags_and_dual_axis_chart(fixture_build):
     assert any(label in dix_badges for label in ("暗池强承接", "中性承接", "承接偏弱", "承接疲弱"))
 
     sm_facts = sm_card.select_one(".card-facts").get_text(" ", strip=True)
-    assert "5 日均值" in sm_facts and "十亿美元" in sm_facts
+    assert "5 日均值" in sm_facts
+    assert re.search(r"(?:0 美元|[+-][\d,]+(?:\.\d{1,2})? (?:万亿美元|亿美元|万美元|美元))", sm_facts)
+    assert "十亿美元" not in sm_facts
     sm_badges = sm_card.select_one(".card-badges").get_text(" ", strip=True)
     assert ("正 Gamma 抑波缓冲" in sm_badges) or ("负 Gamma 放大波动" in sm_badges)
 

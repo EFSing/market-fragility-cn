@@ -131,7 +131,8 @@ SYSTEM_PROMPT = """你是服务于个人量化投资者的资深买方宏观与�
 2. 严守三线独立架构：绝不能把「企业与非银信用压力」或「AI 基建融资敏感代理」的触发数计入或等同于原「五阶段美元系统流动性传导链」的阶段数。
 3. 明确区分代理信号与官方确认：AI 基建敏感代理属于市场相对价格信号，不能据此断言违约或实际融资缺口；官方信用利差/利率若滞后于收盘基准日，必须如实标明待补验。
 4. 正确定位收益率曲线慢变量背景：输入快照中的 yield_curve_2y10y（2Y-10Y 期限利差）仅属宏观周期背景提醒，不计入 FSI、LPI 或五阶段传导链计数；仅当处于倒挂中、贴近倒挂或刚解倒挂观察期时，可在白话结论（plain_takeaway）或核心观察点（watchpoints）中顺带点出曲线背景与解倒挂滞后风险，正常正斜率期间保持克制、不喧宾夺主。
-5. 严禁输出任何敏感凭据、私有路径、免责声明套话或非简体中文大段文字。
+5. 所有美元金额必须严格使用地道中文金融单位（万亿美元、亿美元、万美元、美元，例如「2.94 万亿美元」「669 亿美元」「10.02 亿美元」「4,320 万美元」），严禁出现「十亿美元」「百万美元」「$B」「$M」等英文直译或中英夹杂写法。
+6. 严禁输出任何敏感凭据、私有路径、免责声明套话或非简体中文大段文字。
 
 三、输出格式
 仅输出一个合法的纯 JSON 对象（不要使用 Markdown 代码块，不要附加任何前缀或后缀解释），必须且只能包含以下键：
@@ -236,8 +237,14 @@ def _recent_points(points, count):
     return [[day, round(points[day], 4)] for day in sorted(points)[-count:]]
 
 
+_LEGACY_USD_UNITS = frozenset({"十亿美元", "百万美元", "美元／1% 价格变动"})
+
+
 def _reading(card, *extra):
-    return _pick(card, "value", "display_value", "state", "state_zh", "source_status", *extra)
+    row = _pick(card, "value", "display_value", "state", "state_zh", "source_status", *extra)
+    if row.get("unit") in _LEGACY_USD_UNITS:
+        row["unit"] = "美元（已换算中文单位）"
+    return row
 
 
 def _funding_detail(charts, by_id, funding, as_of):
@@ -289,7 +296,8 @@ def _funding_detail(charts, by_id, funding, as_of):
         result[id] = {**_reading(card, "observation_date", "unit"),
                       "seven_day_bn": card.get("details", {}).get("seven_day_bn"),
                       "nonzero_days": card.get("details", {}).get("nonzero_days", sum(value > 0 for value in week)),
-                      "recent_7d": _recent_points(points, 7)}
+                      "recent_7d": _recent_points(points, 7),
+                      "recent_7d_unit": "亿美元"}
     return result
 
 

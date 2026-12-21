@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from math import isfinite
 
+from mfc.content.formatting import USD_DISPLAY_UNITS, format_usd_cn
 from mfc.metrics._inputs import bars_by_day, dated, dollars, priority, spread
 from mfc.metrics.conditions import EFFECTIVE_YIELDS, FUNDING_RATES, FUNDING_VOLUMES, OAS_IDS
 from mfc.metrics.crowding import price_ratio
@@ -73,7 +74,9 @@ def _layout(
 ):
     guides = [{"type": "line", "xref": "paper", "x0": 0, "x1": 1, "y0": value, "y1": value,
                "line": {"dash": "dot", "width": 1.3, "color": color}} for value, color in thresholds]
-    notes = [{"x": 1, "xref": "paper", "y": value, "text": f"{value:g} {y_label}".strip(),
+    notes = [{"x": 1, "xref": "paper", "y": value,
+              "text": (format_usd_cn(value * USD_DISPLAY_UNITS[y_label])
+                       if y_label in USD_DISPLAY_UNITS else f"{value:g} {y_label}".strip()),
               "showarrow": False, "xanchor": "right", "yanchor": "bottom",
               "bgcolor": "rgba(255,255,255,0.86)", "borderpad": 2,
               "font": {"color": color, "size": 10}} for value, color in thresholds]
@@ -242,9 +245,9 @@ def funding_charts(metrics, inputs, series=None) -> list[Chart]:
                "万亿美元", range_=ranges["6M"], thresholds=((2.9, WARN_YELLOW), (2.85, WARN_RED)),
                height=238, align_left=True),
         _chart(FUNDING_CHARTS[2], "财政部一般账户余额（TGA）", [
-            trace("财政部账户周度", _pairs(tga_points, scale=.001), unit="万亿美元", color=PALETTE[3]),
-            trace("财政部日度补充", _pairs(tail, scale=.001), unit="万亿美元", color=PALETTE[2])],
-               "万亿美元", range_=ranges["6M"], thresholds=((.9, WARN_YELLOW), (1, WARN_RED)),
+            trace("财政部账户周度", _pairs(tga_points, scale=10.0), unit="亿美元", color=PALETTE[3]),
+            trace("财政部日度补充", _pairs(tail, scale=10.0), unit="亿美元", color=PALETTE[2])],
+               "亿美元", range_=ranges["6M"], thresholds=((9000, WARN_YELLOW), (10000, WARN_RED)),
                height=238, align_left=True),
     ]
 
@@ -256,8 +259,9 @@ def build_charts(metrics, inputs) -> dict[str, Chart]:
     def add(id, title, lines, unit, **kwargs):
         charts[id] = _chart(id, title, lines, unit, **kwargs)
 
-    def raw(ids, names=None):
-        return [trace(name, _pairs(dated(series.get(id), as_of)), unit=CATALOG[id].display_unit,
+    def raw(ids, names=None, *, scale=1.0, unit=None):
+        return [trace(name, _pairs(dated(series.get(id), as_of), scale=scale),
+                      unit=unit if unit is not None else CATALOG[id].display_unit,
                       color=PALETTE[i % len(PALETTE)])
                 for i, (id, name) in enumerate(zip(ids, names or [CATALOG[id].name_zh for id in ids]))]
 
@@ -308,28 +312,31 @@ def build_charts(metrics, inputs) -> dict[str, Chart]:
         trace("准备金占 GDP 分位", metrics.funding.reserves_gdp.details.get("rank_history", ()), unit="分位", color=PALETTE[1])],
         "分位", range_=limit(1095), thresholds=((10, WARN_RED), (20, WARN_YELLOW)))
     add("repo-acceptance", "纽约联储回购单日接纳金额（NY Fed Repo）", [
-        trace("单日接纳量", _pairs(dated(inputs.nyfed.get("NYFED_REPO"), as_of)), kind="bar", unit="十亿美元", color=PALETTE[0])],
-        "十亿美元", range_=limit(90))
+        trace("单日接纳量", _pairs(dated(inputs.nyfed.get("NYFED_REPO"), as_of), scale=10.0), kind="bar", unit="亿美元", color=PALETTE[0])],
+        "亿美元", range_=limit(90))
     add("locus-spreads", "五类隔夜融资利率减准备金利率（Funding Spreads − IORB）", [
         trace(CATALOG[id].name_zh, _pairs(spread(series.get(id), anchor, as_of)), unit="基点", color=PALETTE[i])
         for i, id in enumerate(FUNDING_RATES)], "基点", range_=limit(180))
-    add("locus-volume", "五类隔夜融资成交量（Funding Volumes）", raw(FUNDING_VOLUMES), "十亿美元", range_=limit(180))
+    add("locus-volume", "五类隔夜融资成交量（Funding Volumes）",
+        raw(FUNDING_VOLUMES, scale=10.0, unit="亿美元"), "亿美元", range_=limit(180))
     tail = spread(series.get("SOFR99"), series.get("SOFR"), as_of)
     add("repo-tail-history", "回购成交尾差（SOFR99 − SOFR）", [trace("成交尾差", _pairs(tail), unit="基点", color=PALETTE[2])],
         "基点", range_=limit(180))
     add("backstop-history", "官方流动性兜底工具余额（Fed Backstops）", raw(("RPONTSYD", "SWPT", "H41RESPPALGTRFNWW", "WLCFLPCL"),
-        ("常备回购", "央行互换", "外国官方回购", "贴现窗口")), "十亿美元", range_=limit(365))
+        ("常备回购", "央行互换", "外国官方回购", "贴现窗口"), scale=10.0, unit="亿美元"), "亿美元", range_=limit(365))
     weeks = metrics.balance.indicators["net_liquidity"].details.get("history", ())
-    add("net-liquidity-history", "联储净流动性周度走势（Net Liquidity）", [trace("净流动性", _pairs(weeks), unit="十亿美元", color=PALETTE[0])],
-        "十亿美元", range_=limit(1095))
+    add("net-liquidity-history", "联储净流动性周度走势（Net Liquidity）",
+        [trace("净流动性", _pairs(weeks, scale=0.001), unit="万亿美元", color=PALETTE[0])],
+        "万亿美元", range_=limit(1095))
     pairs = [(p, q) for p, q in zip(weeks, weeks[1:]) if (q.observation_date - p.observation_date).days == 7]
     add("liquidity-contributions", "净流动性周变动分项贡献（Net Liquidity Drivers）", [
-        trace(label, [(q.observation_date, sign * (getattr(q, key) - getattr(p, key))) for p, q in pairs],
-              kind="bar", unit="十亿美元", color=PALETTE[i])
+        trace(label, [(q.observation_date, sign * (getattr(q, key) - getattr(p, key)) * 10.0) for p, q in pairs],
+              kind="bar", unit="亿美元", color=PALETTE[i])
         for i, (key, label, sign) in enumerate((("assets_bn", "总资产贡献", 1), ("tga_bn", "财政部账户贡献", -1),
                                                ("on_rrp_bn", "隔夜逆回购贡献", -1)))],
-        "十亿美元", stack=True, range_=limit(365))
-    add("rmp-history", "联储国库券持有量（WSHOBL）", raw(("WSHOBL",), ("联储国库券",)), "十亿美元", range_=limit(730))
+        "亿美元", stack=True, range_=limit(365))
+    add("rmp-history", "联储国库券持有量（WSHOBL）",
+        raw(("WSHOBL",), ("联储国库券",), scale=10.0, unit="亿美元"), "亿美元", range_=limit(730))
     add("credit-oas", "各评级债券期权调整利差（Credit OAS）", raw(OAS_IDS, ("高收益", "投资级", "BBB 级", "BB 级", "B 级",
                                                               "CCC 级及以下", "新兴市场")), "基点", range_=limit(365))
     spreads = ((OAS_IDS[0], OAS_IDS[1], 1, "高收益减投资级"), (OAS_IDS[5], OAS_IDS[3], 1, "CCC 级减 BB 级"),
@@ -355,11 +362,11 @@ def build_charts(metrics, inputs) -> dict[str, Chart]:
         vol_lines.append(trace(label, zip(points, realized_vol_bp([point.value for point in points.values()])),
                                unit="基点", color=PALETTE[i]))
     add("rate-volatility", "两年与十年美债收益率实现波动（2Y / 10Y Realized Vol）", vol_lines, "基点", range_=limit(365))
-    for id, prefix, title, names in (
-        ("DTWEXBGS", "dollar-index", "广义美元指数（Broad Dollar · DTWEXBGS）", ("广义美元指数",)),
-        ("TASACBW027SBOG", "bank-holdings", "商业银行持有国债与机构债（Commercial Bank Holdings）", ("商业银行持有国债与机构债",)),
+    for id, prefix, title, names, scale, unit in (
+        ("DTWEXBGS", "dollar-index", "广义美元指数（Broad Dollar · DTWEXBGS）", ("广义美元指数",), 1.0, CATALOG["DTWEXBGS"].display_unit),
+        ("TASACBW027SBOG", "bank-holdings", "商业银行持有国债与机构债（Commercial Bank Holdings）", ("商业银行持有国债与机构债",), 0.001, "万亿美元"),
     ):
-        add(prefix, title, raw((id,), names), CATALOG[id].display_unit, range_=limit(730))
+        add(prefix, title, raw((id,), names, scale=scale, unit=unit), unit, range_=limit(730))
     heat = [row for row in metrics.positions.values() if row.available and row.percentile is not None]
     chart = _chart("cftc-heat", "CFTC 期货净持仓历史分位热力条", [], "分位", axis="category",
                    x_label="点击或使用 ◀/▶ 查看各品种历史分位", height=220)
@@ -392,10 +399,10 @@ def build_charts(metrics, inputs) -> dict[str, Chart]:
             "比值", range_=limit(365))
     for i, (id, reading) in enumerate(metrics.dealer_gex.items()):
         points = sorted(reading.snapshot.by_strike_usd.items(), key=lambda kv: kv[0]) if reading.snapshot else ()
-        scaled = [(strike, value / 1e6) for strike, value in points]
+        scaled = [(strike, value / 1e8) for strike, value in points]
         bar_colors = CACHED_GRAY if reading.cached else ["#0f766e" if val >= 0 else "#dc2626" for _, val in scaled]
         add(f"gex-{id.lower()}", f"{id} 各行权价做市商净 Gamma 敞口（Dealer GEX）",
-            [trace("净 Gamma 敞口", scaled, kind="bar", unit="百万美元", color=bar_colors)], "百万美元",
+            [trace("净 Gamma 敞口", scaled, kind="bar", unit="亿美元", color=bar_colors)], "亿美元",
             axis="linear", x_label="行权价（美元）")
     dix_chart = _dark_pool_chart(inputs.dix_history, as_of)
     charts[dix_chart.id] = dix_chart
