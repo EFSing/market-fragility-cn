@@ -17,6 +17,16 @@ FreshnessTier = Literal["normal", "pending", "warn"]
 FreshnessCadence = Literal["same_day", "t_plus_1"]
 _ONE_DAY = timedelta(days=1)
 _TAX_MONTHS = (4, 6, 9, 12)
+# 仅对官方预先排期生效的政策利率源放宽合理前瞻窗口（天），防止普通序列误放行未来脏数据。
+SCHEDULED_POLICY_RATE_SOURCES: dict[str, int] = {
+    "fed:iorb": 7,
+    "fred:IORB": 7,
+}
+
+
+def scheduled_future_window(source: str) -> int:
+    """返回允许提前公布未来生效日的政策利率源前瞻窗口（天）。"""
+    return SCHEDULED_POLICY_RATE_SOURCES.get(source, 0)
 
 
 class _USMarketHolidayCalendar(AbstractHolidayCalendar):
@@ -145,8 +155,8 @@ def observation_age(observation_date: date, as_of: date) -> int:
     return (as_of - observation_date).days
 
 
-def is_fresh(observation_date: date, as_of: date, max_age_days: int) -> bool:
-    return 0 <= observation_age(observation_date, as_of) <= max_age_days
+def is_fresh(observation_date: date, as_of: date, max_age_days: int, *, max_future_days: int = 0) -> bool:
+    return -max_future_days <= observation_age(observation_date, as_of) <= max_age_days
 
 
 def splice_series(primary: TimeSeries, fallback_tail: TimeSeries) -> TimeSeries:

@@ -2,7 +2,7 @@ from dataclasses import asdict
 from datetime import date, datetime
 from threading import RLock
 
-from .freshness import is_fresh, observation_age
+from .freshness import is_fresh, observation_age, scheduled_future_window
 from .models import FetchResult, SourceHealthRecord, SourceStatus, TimeSeries, utc_now
 from .state_store import StateStore
 
@@ -69,6 +69,7 @@ def result[T](
     error: str | None = None,
     discontinued_after: date | None = None,
     provenance: str | None = None,
+    max_future_days: int | None = None,
 ) -> FetchResult[T]:
     checked_at = checked_at or utc_now()
     as_of = as_of or checked_at.date()
@@ -78,9 +79,10 @@ def result[T](
         effective_as_of = min(as_of, discontinued_after)
         if observation_date >= discontinued_after:
             delay = None
+    future_days = max_future_days if max_future_days is not None else scheduled_future_window(source)
     if data is None or observation_date is None or fetched_at is None:
         status = SourceStatus.UNAVAILABLE
-    elif expired or not is_fresh(observation_date, effective_as_of, max_age_days):
+    elif expired or not is_fresh(observation_date, effective_as_of, max_age_days, max_future_days=future_days):
         status = SourceStatus.STALE
     else:
         status = SourceStatus.CACHED if cached else SourceStatus.LIVE
@@ -94,6 +96,7 @@ def series_result(
     registry: HealthRegistry, source: str, series: TimeSeries | None, *,
     frequency: str, max_age_days: int, as_of: date | None = None,
     cached: bool = False, error: str | None = None, discontinued_after: date | None = None,
+    max_future_days: int | None = None,
 ) -> FetchResult[TimeSeries]:
     return result(
         registry, source, series if series and series.points else None,
@@ -101,5 +104,5 @@ def series_result(
         observation_date=series.observation_date if series else None,
         fetched_at=series.fetched_at if series else None, as_of=as_of,
         cached=cached, error=error or (None if series and series.points else "无有效观测"),
-        discontinued_after=discontinued_after,
+        discontinued_after=discontinued_after, max_future_days=max_future_days,
     )

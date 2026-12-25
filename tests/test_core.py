@@ -224,3 +224,31 @@ def test_health_serialization_and_degradation(registry, stamp):
     registry.store.write("health", payload)
     copy.load()
     assert "broken" not in copy.snapshot()
+
+
+def test_scheduled_policy_rate_future_freshness_window(registry, stamp):
+    from mfc.view_model import _issue_label
+
+    as_of = date(2026, 12, 25)
+    for source in ("fed:iorb", "fred:IORB"):
+        series_ok = TimeSeries("IORB", (SeriesPoint(as_of + timedelta(days=3), 4.0, stamp),),
+                               "%", "Daily, 7-Day", "test", 10)
+        res_ok = series_result(registry, source, series_ok, frequency="Daily, 7-Day", max_age_days=10, as_of=as_of)
+        assert res_ok.status == SourceStatus.LIVE
+        assert res_ok.health.delay_days == -3
+        assert _issue_label(res_ok.health) == "已排期生效"
+
+        series_far = TimeSeries("IORB", (SeriesPoint(as_of + timedelta(days=8), 4.0, stamp),),
+                                "%", "Daily, 7-Day", "test", 10)
+        res_far = series_result(registry, source, series_far, frequency="Daily, 7-Day", max_age_days=10, as_of=as_of)
+        assert res_far.status == SourceStatus.STALE
+        assert res_far.health.delay_days == -8
+        assert _issue_label(res_far.health) == "未来生效日超出前瞻窗口"
+
+    for offset in (1, 3):
+        series_bad = TimeSeries("SOFR", (SeriesPoint(as_of + timedelta(days=offset), 4.0, stamp),),
+                                "%", "Daily", "test", 5)
+        res_bad = series_result(registry, "fred:SOFR", series_bad, frequency="Daily", max_age_days=5, as_of=as_of)
+        assert res_bad.status == SourceStatus.STALE
+        assert res_bad.health.delay_days == -offset
+        assert _issue_label(res_bad.health) == "异常未来观测日"
