@@ -2273,7 +2273,11 @@ def _render_health_section(health: Mapping) -> str:
         status_zh = str(row.get("status_zh") or {"live": "在线", "cached": "缓存", "stale": "过期", "unavailable": "不可用"}.get(status, "未知"))
         color = _tone(row.get("color"))
         delay = row.get("delay_days")
-        delay_txt = f"{int(delay)} 天" if _is_num(delay) else "—"
+        if _is_num(delay):
+            delay_int = int(delay)
+            delay_txt = f"提前 {abs(delay_int)} 天" if delay_int < 0 and status == "live" else f"{delay_int} 天"
+        else:
+            delay_txt = "—"
         issue_txt = row.get("issue_zh") or ("正常" if status == "live" else "—")
         if row.get("provenance"):
             issue_txt = f"{row['provenance']} · {issue_txt}"

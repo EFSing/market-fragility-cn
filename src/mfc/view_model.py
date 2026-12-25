@@ -14,7 +14,7 @@ from .content.explainers import (
     explain_yield_curve_card, format_value, key_takeaway, state_label, takeaway_context,
 )
 from .content.formatting import format_bn_usd_cn
-from .freshness import FreshnessCadence, assess_market_lag
+from .freshness import FreshnessCadence, assess_market_lag, scheduled_future_window
 from .metrics._inputs import indicator
 from .metrics.conditions import EFFECTIVE_YIELDS, FUNDING_RATES, FUNDING_VOLUMES, OAS_IDS, RATE_IDS
 from .metrics.crowding import CFTC_CLASS_NAMES, CFTC_MARKET_NAMES
@@ -135,6 +135,11 @@ def _issue_label(row):
         spec = CATALOG.get(row.source.removeprefix("fred:"))
         if spec and spec.discontinued_after is not None:
             return "历史归档（官方已停更）"
+    if row.delay_days is not None and row.delay_days < 0:
+        if row.status == SourceStatus.LIVE and scheduled_future_window(row.source) > 0:
+            return "已排期生效"
+        if row.status == SourceStatus.STALE:
+            return "未来生效日超出前瞻窗口" if scheduled_future_window(row.source) > 0 else "异常未来观测日"
     return "超过鲜度门槛" if row.status == SourceStatus.STALE else ""
 
 
