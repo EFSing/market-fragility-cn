@@ -31,9 +31,15 @@ def test_catalog_covers_every_listed_identifier():
     assert all(spec.name_zh and spec.name_en and spec.max_age_days > 0 for spec in CATALOG.values())
     assert CATALOG["WALCL"].multiplier == 0.001
     assert {id: CATALOG[id].max_age_days for id in (
-        "SOFR", "IORB", "DCPF3M", "DTB3", "DTWEXBGS", "THREEFYTP10", "WALCL", "NFCI", "TASACBW027SBOG"
-    )} == {"SOFR": 5, "IORB": 10, "DCPF3M": 7, "DTB3": 7, "DTWEXBGS": 14,
-           "THREEFYTP10": 14, "WALCL": 12, "NFCI": 14, "TASACBW027SBOG": 18}
+        "SOFR", "EFFR", "RRPONTSYD", "T10Y2Y", "T10Y3M", "T10YIE",
+        "IORB", "DFF", "DCPF3M", "DTB3", "DGS2", "DGS5", "DGS10", "DGS30", "DFII10",
+        "DTWEXBGS", "THREEFYTP10", "WALCL", "NFCI", "TASACBW027SBOG",
+    )} == {
+        "SOFR": 5, "EFFR": 5, "RRPONTSYD": 5, "T10Y2Y": 5, "T10Y3M": 5, "T10YIE": 5,
+        "IORB": 10, "DFF": 8, "DCPF3M": 8, "DTB3": 8,
+        "DGS2": 8, "DGS5": 8, "DGS10": 8, "DGS30": 8, "DFII10": 8,
+        "DTWEXBGS": 14, "THREEFYTP10": 14, "WALCL": 12, "NFCI": 14, "TASACBW027SBOG": 21,
+    }
     assert CATALOG["IOER"].discontinued_after == date(2021, 7, 28)
 
 
@@ -100,11 +106,23 @@ def test_concurrent_series_isolation(registry, stamp):
     assert data["SOFR"].status == data["BGCR"].status == SourceStatus.UNAVAILABLE
 
 
-@pytest.mark.parametrize(("age", "expected"), [(16, SourceStatus.LIVE), (19, SourceStatus.STALE)])
+@pytest.mark.parametrize("series_id", ("DFF", "DCPF3M", "DTB3", "DGS2", "DGS5", "DGS10", "DGS30", "DFII10"))
+@pytest.mark.parametrize(("age", "expected"), [(6, SourceStatus.LIVE), (8, SourceStatus.LIVE), (9, SourceStatus.STALE)])
+def test_h15_holiday_freshness_window(registry, mock_http, series_id, age, expected):
+    observation_date = date(2026, 12, 22)
+    payload = f"observation_date,{series_id}\n{observation_date.isoformat()},4.25\n"
+    fetched = FredSource(mock_http([payload]), registry).fetch(series_id, as_of=observation_date + timedelta(days=age))
+    assert CATALOG[series_id].max_age_days == 8
+    assert fetched.status == expected
+    assert fetched.health.delay_days == age
+
+
+@pytest.mark.parametrize(("age", "expected"), [(16, SourceStatus.LIVE), (19, SourceStatus.LIVE), (21, SourceStatus.LIVE), (22, SourceStatus.STALE)])
 def test_h8_freshness_window(registry, mock_http, age, expected):
-    client = mock_http(["observation_date,TASACBW027SBOG\n2026-11-25,4123\n"])
-    observation_date = date(2026, 11, 25)
+    client = mock_http(["observation_date,TASACBW027SBOG\n2026-12-09,4123\n"])
+    observation_date = date(2026, 12, 9)
     fetched = FredSource(client, registry).fetch("TASACBW027SBOG", as_of=observation_date + timedelta(days=age))
+    assert CATALOG["TASACBW027SBOG"].max_age_days == 21
     assert fetched.status == expected
     assert fetched.health.delay_days == age
 
